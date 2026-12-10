@@ -119,6 +119,8 @@ func _process(delta: float) -> void:
 
 	var throttle_on: bool = Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP) or m == "highway_cinematic"
 	sound_fx.update_engine_audio(m == "driving" or m == "highway_cinematic", GameState.rpm, throttle_on)
+	if m != "driving":
+		sound_fx.update_tire_screech(false, 0.0)
 
 	_save_accum += dt
 	if _save_accum >= 4.0:

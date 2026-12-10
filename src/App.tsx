@@ -4,7 +4,7 @@ export default function App() {
       <div className="mx-auto max-w-3xl space-y-6">
         <header className="border-l-2 border-amber-400 pl-4">
           <p className="font-mono-tabular text-xs uppercase tracking-widest text-amber-400">
-            Godot 4.3+ · Proyecto Nativo
+            Godot 4.7 · Proyecto Nativo
           </p>
           <h1 className="font-display mt-1 text-3xl font-bold tracking-tight text-white">
             APEX SHIFT
@@ -21,9 +21,9 @@ export default function App() {
               1. Abrir en Godot
             </h2>
             <p className="mt-2 text-xs leading-relaxed text-slate-300">
-              Descargá el proyecto e importá{' '}
-              <code className="text-cyan-300">godot_project/project.godot</code> en Godot 4.3 o
-              superior. Ejecutá con <strong className="text-white">F5</strong>.
+              Descargá o pulleá el proyecto e importá{' '}
+              <code className="text-cyan-300">godot_project/project.godot</code> en Godot 4.7
+              (compatible 4.3+). Ejecutá con <strong className="text-white">F5</strong>.
             </p>
           </div>
 

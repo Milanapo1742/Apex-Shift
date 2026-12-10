@@ -1,8 +1,8 @@
-APEX SHIFT - PROYECTO GODOT 4.3+ (MODULAR & NFS MW HANDLING)
-==============================================================
+APEX SHIFT - PROYECTO GODOT 4.7 (COMPATIBLE 4.3+)
+======================================================
 
 1. CÓMO ABRIRLO EN LOCAL
-- Abrí Godot 4.3 (o 4.4) -> "Importar" -> seleccioná:
+- Abrí Godot 4.7 (o 4.3+) -> "Importar" -> seleccioná:
   godot_project/project.godot
 - Apretá F5 (Ejecutar proyecto).
 
@@ -11,33 +11,25 @@ Cada auto del juego es un archivo de recurso `.tres` del tipo `CarSpec` dentro d
   godot_project/resources/cars/
 
 Autos incluidos por defecto:
-- coupe_84.tres       (RWD · 2.46m entre ejes · 1.48m trocha · 1040 kg · 105 HP)
-- galant_vr4.tres     (AWD · 2.60m entre ejes · 1.52m trocha · 1340 kg · 195 HP)
+- coupe_84.tres       (RWD · 2.46m entre ejes · 1.48m trocha · 1040 kg · 105 HP · starter tranqui)
+- galant_vr4.tres     (AWD · 2.60m entre ejes · 1.52m trocha · 1340 kg · 195 HP · turbo de rally)
 
 Cómo crear un auto nuevo:
 1. En el FileSystem de Godot, duplicá `coupe_84.tres` o `galant_vr4.tres` dentro de `res://resources/cars/` (ej. `civic_eg6.tres`).
 2. Seleccioná el `.tres` para editarlo en el Inspector:
-   - `car_id`: identificador único (ej. `"civic_eg6"`).
-   - `display_name`, `subtitle`, `price`, `default_paint`.
+   - `car_id`, `display_name`, `subtitle`, `price`, `default_paint`.
    - `model_scene` (arrastrá tu `.glb` desde Godot) o `model_path` (ej. `"res://assets/models/civic_eg6.glb"`).
    - `auto_detect_dimensions_from_glb`: si está activado y tu `.glb` tiene `Wheel_FL..RR`, mide la distancia entre ejes y trocha reales automáticamente.
-   - `wheelbase_m` (distancia entre ejes en metros): más corta = gira más ágil; más larga = más estable a alta velocidad.
-   - `track_width_m` (trocha entre ruedas izq/der): más ancha = mayor agarre lateral y menos balanceo de carrocería.
-   - `wheel_radius_m`: radio real de la rueda para velocidad de giro visual exacta.
-   - `base_weight_kg` y `front_weight_bias`: peso total y reparto adelante/atrás (afecta relación peso/potencia, frenado y subviraje/sobreviraje).
-   - `drivetrain`:
-     * `FWD` (Delantera): tracción en salida, subviraje al acelerar doblando y quiebre seco con freno de mano.
-     * `RWD` (Trasera): empuje de cola al pisar en curva, ideal para derrapes largos.
-     * `AWD` (Integral 4x4): salida explosiva desde 0, ventaja real en asfalto mojado y derrape controlado de las 4 ruedas.
-   - Parámetros NFS Most Wanted: `steering_response`, `drift_slip_factor`, `stability_assist`, `suspension_stiffness`.
-3. `GameData` escanea automáticamente `res://resources/cars/` al arrancar: tu nuevo auto aparece solo en el menú `[TAB] -> Mi Auto` para comprarlo o probarlo gratis.
+   - Geometría y peso: `wheelbase_m`, `track_width_m`, `wheel_radius_m`, `base_weight_kg`, `front_weight_bias`.
+   - Tren motriz y caja: `drivetrain` (`FWD`, `RWD`, `AWD`), `redline_rpm`, `peak_torque_rpm`, `final_drive`, `shift_time_sec`, `gear_ratios`.
+   - Conducción NFS MW: `steering_response`, `drift_slip_factor`, `stability_assist`, `suspension_stiffness`.
+3. `GameData` escanea automáticamente `res://resources/cars/` al arrancar: tu nuevo auto aparece solo en `[TAB] -> Mi Auto`.
 
-3. CONDUCCIÓN ESTILO NEED FOR SPEED: MOST WANTED
-- Respuesta rápida de dirección sensible a la velocidad.
-- Transferencia longitudinal de peso al acelerar/frenar y balanceo real de carrocería.
-- Asistencia de contravolante (`stability_assist`) para sostener derrapes sin trompos incontrolables.
-- Impulso de salida de derrape ("Drift Exit Surge") al soltar el freno de mano con acelerador a fondo.
-- Cámara dinámica estilo NFS MW que acompaña el ángulo de derrape y se abre al activar Nitro.
+3. CONDUCCIÓN Y CAJA ESTILO NEED FOR SPEED: MOST WANTED
+- Aceleración real no lineal por curva de torque según RPM, relación de cada marcha (`1..5`), spool del turbo y resistencia aerodinámica cuadrática.
+- Cambios automáticos con sensación manual: el piloto corta aceleración al embragar, la trompa cabecea al pasar de marcha, el escape tira petardeo si tiene turbo/titanio, suena el blow-off y el reloj de RPM marca `CAMBIO!`.
+- Reloj de RPM completo (0..8 x1000 RPM) con zona roja, luz de corte, indicador de marcha, presión de turbo en BAR, barra lateral de Nitro y ángulo de Drift.
+- Dirección progresiva y pesada según velocidad (sin tirones bruscos al tocar A/D), humo de cubiertas traseras y chillido en derrape.
 
 4. CÓMO PROBAR TU GALANT VR-4 (.glb) DE BLENDER
 - Exportá desde Blender en formato `.glb` (+Y Up, Apply Modifiers, sin keyframes heredados).

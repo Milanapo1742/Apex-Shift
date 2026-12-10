@@ -27,11 +27,18 @@ class_name CarSpec
 @export var base_wet_grip: float = 0.64
 @export var base_brake_power: float = 1.0
 
+@export_group("Caja de Cambios y Curva de Motor")
+@export_range(5500.0, 9000.0, 100.0) var redline_rpm: float = 6500.0
+@export_range(3000.0, 7500.0, 100.0) var peak_torque_rpm: float = 4200.0
+@export_range(2.8, 5.2, 0.05) var final_drive: float = 4.25
+@export_range(0.10, 0.40, 0.01) var shift_time_sec: float = 0.26
+@export var gear_ratios: PackedFloat32Array = PackedFloat32Array([3.45, 2.15, 1.48, 1.10, 0.86])
+
 @export_group("Conducción Estilo NFS MW")
-@export_range(0.6, 1.8, 0.05) var steering_response: float = 1.15
-@export_range(0.2, 1.6, 0.05) var drift_slip_factor: float = 0.92
-@export_range(0.1, 1.0, 0.05) var stability_assist: float = 0.68
-@export_range(0.3, 1.4, 0.05) var suspension_stiffness: float = 0.65
+@export_range(0.3, 1.5, 0.02) var steering_response: float = 0.58
+@export_range(0.2, 1.6, 0.05) var drift_slip_factor: float = 0.88
+@export_range(0.1, 1.0, 0.05) var stability_assist: float = 0.72
+@export_range(0.3, 1.4, 0.05) var suspension_stiffness: float = 0.56
 
 func get_drivetrain_label() -> String:
 	match drivetrain:

@@ -212,21 +212,28 @@ func step_driving_camera(dt: float) -> void:
 		var target_cam_yaw: float = cyaw
 		if GameState.speed_ms > 4.0 and fwd_speed > 1.0:
 			var vel_yaw: float = atan2(car_ref.vel_x, car_ref.vel_z)
-			target_cam_yaw = lerp_angle(cyaw, vel_yaw, 0.44)
-		cam_heading = lerp_angle(cam_heading, target_cam_yaw, 1.0 - exp(-7.5 * dt))
+			target_cam_yaw = lerp_angle(cyaw, vel_yaw, 0.42)
+		cam_heading = lerp_angle(cam_heading, target_cam_yaw, 1.0 - exp(-7.2 * dt))
 
 		var cam_fwd_x: float = sin(cam_heading)
 		var cam_fwd_z: float = cos(cam_heading)
-		var nitro_pull: float = 0.75 if GameState.nitro_active else 0.0
-		var chase_dist: float = 6.0 + minf(1.8, GameState.speed_ms * 0.032) + nitro_pull
-		var chase_height: float = 2.42 - (0.14 if GameState.nitro_active else 0.0)
+		var nitro_pull: float = 0.85 if GameState.nitro_active else 0.0
+		var shift_kick: float = -0.32 if GameState.is_shifting else 0.0
+		var chase_dist: float = 5.8 + minf(1.9, GameState.speed_ms * 0.032) + nitro_pull + shift_kick
+		var chase_height: float = 2.26 - (0.14 if GameState.nitro_active else 0.0)
 		var desired := Vector3(cx - cam_fwd_x * chase_dist, chase_height, cz - cam_fwd_z * chase_dist)
 		camera.position = camera.position.lerp(desired, 1.0 - exp(-10.5 * dt))
-		var tgt := Vector3(cx + fwd_x * 4.8, 1.08, cz + fwd_z * 4.8)
+
+		# Subtle high-speed / nitro camera rumble
+		var speed_rumble: float = clampf((float(GameState.speed_kmh) - 125.0) / 90.0, 0.0, 1.0) * 0.025 + (0.028 if GameState.nitro_active else 0.0)
+		if speed_rumble > 0.001:
+			camera.position += Vector3(randf_range(-1.0, 1.0) * speed_rumble, randf_range(-0.6, 0.6) * speed_rumble, 0.0)
+
+		var tgt := Vector3(cx + fwd_x * 4.8, 1.05, cz + fwd_z * 4.8)
 		camera.look_at(tgt, Vector3.UP)
 
-	var target_fov: float = 64.0 + minf(16.0, (float(GameState.speed_kmh) / 180.0) * 16.0) + (6.0 if GameState.nitro_active else 0.0)
-	current_fov = lerpf(current_fov, target_fov, minf(1.0, dt * 6.5))
+	var target_fov: float = 63.0 + minf(18.0, (float(GameState.speed_kmh) / 185.0) * 18.0) + (6.5 if GameState.nitro_active else 0.0) - (1.8 if GameState.is_shifting else 0.0)
+	current_fov = lerpf(current_fov, target_fov, minf(1.0, dt * 6.8))
 	camera.fov = current_fov
 
 	# Highway prompt
@@ -572,6 +579,7 @@ func _enter_car() -> void:
 	GameState.drift_angle_deg = 0.0
 	car_ref.vel_x = 0.0
 	car_ref.vel_z = 0.0
+	car_ref.reset_gearbox()
 	GameState.headlights_on = bool(w["isNight"]) or str(w["condition"]) == "fog"
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	GameState.pointer_captured = false
@@ -592,6 +600,8 @@ func _exit_car() -> void:
 	GameState.speed_kmh = 0
 	car_ref.vel_x = 0.0
 	car_ref.vel_z = 0.0
+	car_ref.reset_gearbox()
+	sound_ref.update_tire_screech(false, 0.0)
 	sound_ref.play_clunk()
 	GameState.save_game()
 	GameState.state_changed.emit()
@@ -659,6 +669,7 @@ func _try_start_race(def: Dictionary) -> void:
 	GameState.speed_ms = 0.0
 	car_ref.vel_x = 0.0
 	car_ref.vel_z = 0.0
+	car_ref.reset_gearbox()
 
 	var rivals: Array = []
 	var rnames: Array = def["rivalNames"]
