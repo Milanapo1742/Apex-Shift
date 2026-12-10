@@ -1,0 +1,6 @@
+{
+  "name": "APEX SHIFT",
+  "description": "Juego 3D de mundo abierto en primera persona: taller manual estilo My Summer Car, clima dinámico con pronóstico exacto, entregas, circuito oficial y carreras clandestinas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

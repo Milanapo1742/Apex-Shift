@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="CarSpec" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_spec.gd" id="1_spec"]
+
+[resource]
+script = ExtResource("1_spec")
+car_id = "galant_vr4"
+display_name = "Mitsubishi Galant VR-4"
+subtitle = "Integral AWD de rally · Salida explosiva y agarre en lluvia"
+price = 1450
+model_path = "res://assets/models/galant_vr4.glb"
+default_paint = Color(0.886, 0.91, 0.941, 1)
+auto_detect_dimensions_from_glb = true
+wheelbase_m = 2.60
+track_width_m = 1.52
+wheel_radius_m = 0.34
+base_weight_kg = 1340.0
+front_weight_bias = 0.57
+drivetrain = 2
+base_hp = 195.0
+base_torque = 265.0
+base_top_speed_kmh = 212.0
+base_dry_grip = 0.98
+base_wet_grip = 0.84
+base_brake_power = 1.12
+steering_response = 1.10
+drift_slip_factor = 0.78
+stability_assist = 0.78
+suspension_stiffness = 0.78

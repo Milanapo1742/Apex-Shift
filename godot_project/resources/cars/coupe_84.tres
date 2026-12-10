@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="CarSpec" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/car_spec.gd" id="1_spec"]
+
+[resource]
+script = ExtResource("1_spec")
+car_id = "coupe_84"
+display_name = "Coupé 84 Base"
+subtitle = "Liviano tracción trasera · Cola ágil y fácil de cruzar"
+price = 650
+model_path = "res://assets/models/coupe_84.glb"
+default_paint = Color(0.498, 0.549, 0.553, 1)
+auto_detect_dimensions_from_glb = true
+wheelbase_m = 2.46
+track_width_m = 1.48
+wheel_radius_m = 0.34
+base_weight_kg = 1040.0
+front_weight_bias = 0.51
+drivetrain = 1
+base_hp = 105.0
+base_torque = 135.0
+base_top_speed_kmh = 158.0
+base_dry_grip = 0.9
+base_wet_grip = 0.63
+base_brake_power = 1.0
+steering_response = 1.2
+drift_slip_factor = 0.95
+stability_assist = 0.68
+suspension_stiffness = 0.62
