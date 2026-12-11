@@ -2,6 +2,7 @@ extends Node3D
 
 @export var custom_map_scene: PackedScene = null
 @export var custom_map_path: String = ""
+@export var auto_fix_custom_materials: bool = true
 
 var custom_map_active: bool = false
 var custom_map_root: Node3D = null
@@ -147,7 +148,10 @@ func _prepare_custom_map_tree(node: Node, has_collision_ancestor: bool) -> void:
 		var mi := node as MeshInstance3D
 		if mi.mesh and mi.mesh.get_surface_count() > 0:
 			_expand_bounds_for_mesh(mi)
-			if not next_has_col:
+			var is_non_solid_foliage := false
+			if auto_fix_custom_materials:
+				is_non_solid_foliage = _fix_mesh_materials(mi, low_name)
+			if not next_has_col and not is_non_solid_foliage:
 				var already_has_static := false
 				for ch in mi.get_children():
 					if ch is CollisionObject3D:
@@ -165,6 +169,47 @@ func _prepare_custom_map_tree(node: Node, has_collision_ancestor: bool) -> void:
 
 	for child in node.get_children():
 		_prepare_custom_map_tree(child, next_has_col)
+
+func _fix_mesh_materials(mi: MeshInstance3D, low_name: String) -> bool:
+	var has_foliage_name: bool = (
+		low_name.contains("grass") or low_name.contains("pasto")
+		or low_name.contains("foliage") or low_name.contains("leaf")
+		or low_name.contains("leaves") or low_name.contains("bush")
+		or low_name.contains("canopy") or low_name.contains("crown")
+		or low_name.contains("sprite") or low_name.contains("hedge")
+		or low_name.contains("shrub")
+	)
+	var surf_count: int = mi.mesh.get_surface_count()
+	var any_alpha_foliage := false
+	for s in range(surf_count):
+		var orig: Material = mi.get_active_material(s)
+		if orig == null or not (orig is BaseMaterial3D):
+			continue
+		var bm := orig.duplicate() as BaseMaterial3D
+		bm.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+		var mname: String = str(orig.resource_name).to_lower()
+		var is_glass: bool = mname.contains("glass") or mname.contains("window") or mname.contains("water")
+		var is_foliage_mat: bool = has_foliage_name or mname.contains("tree") or mname.contains("leaf") or mname.contains("foliage") or mname.contains("grass") or mname.contains("bush") or mname.contains("hedge") or mname.contains("alpha")
+
+		if bm.albedo_color.a < 0.05 and not is_glass:
+			bm.albedo_color.a = 1.0
+
+		if bm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED and not is_glass:
+			bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			bm.alpha_scissor_threshold = 0.35
+			bm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
+			if is_foliage_mat:
+				any_alpha_foliage = true
+		elif is_foliage_mat and bm.albedo_texture != null:
+			bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+			bm.alpha_scissor_threshold = 0.35
+			bm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_OPAQUE_ONLY
+			if has_foliage_name:
+				any_alpha_foliage = true
+
+		mi.set_surface_override_material(s, bm)
+	return any_alpha_foliage
 
 func _expand_bounds_for_mesh(mi: MeshInstance3D) -> void:
 	var local_aabb: AABB = mi.mesh.get_aabb()
