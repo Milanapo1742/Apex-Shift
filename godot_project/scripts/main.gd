@@ -3,7 +3,7 @@ extends Node3D
 const WorldBuilderScript = preload("res://scripts/world_builder.gd")
 const PlayerCarScript = preload("res://scripts/player_car.gd")
 const PlayerControllerScript = preload("res://scripts/player_controller.gd")
-const HudControllerScript = preload("res://scripts/hud_controller.gd")
+const HudScene = preload("res://scenes/hud.tscn")
 const SoundFxScript = preload("res://scripts/sound_fx.gd")
 
 var world_env: WorldEnvironment
@@ -16,6 +16,7 @@ var sound_fx: Node
 
 var _save_accum: float = 0.0
 var _title_angle: float = 0.0
+var _needs_custom_spawn_snap: bool = true
 
 func _ready() -> void:
 	# Environment & Sky
@@ -57,14 +58,19 @@ func _ready() -> void:
 	add_child(player_ctrl)
 	player_ctrl.setup(world_builder, player_car, sound_fx)
 
-	# HUD
-	hud_ctrl = HudControllerScript.new()
+	# HUD (2D Scene)
+	hud_ctrl = HudScene.instantiate()
 	hud_ctrl.sound_ref = sound_fx
 	add_child(hud_ctrl)
 
 	GameState.shelf_updated.connect(_on_shelf_updated)
 	GameState.race_finished_cleanup.connect(_on_race_cleanup)
+	GameState.car_spec_changed.connect(_on_game_reloaded)
 	_on_shelf_updated()
+
+func _on_game_reloaded() -> void:
+	if world_builder and world_builder.custom_map_active:
+		_needs_custom_spawn_snap = true
 
 func _on_shelf_updated() -> void:
 	var shelf: Array = GameState.save.get("car", {}).get("garageShelfParts", [])
@@ -74,6 +80,68 @@ func _on_race_cleanup() -> void:
 	for rig in world_builder.rival_cars:
 		rig["node"].visible = false
 	world_builder.checkpoint_beacon.visible = false
+
+func _snap_entities_to_custom_map() -> void:
+	if not world_builder.custom_map_active:
+		return
+	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	world_builder.resolve_custom_map_spawn(space_state)
+
+	var car: Dictionary = GameState.save["car"]
+	if not bool(car.get("owned", false)):
+		car["owned"] = true
+		var owned_list: Array = GameState.save.get("ownedCars", [])
+		var sid: String = str(car.get("specId", "coupe_84"))
+		if not owned_list.has(sid):
+			owned_list.append(sid)
+			GameState.save["ownedCars"] = owned_list
+
+	var cx: float = float(car.get("x", 0.0))
+	var cy: float = float(car.get("y", 0.0))
+	var cz: float = float(car.get("z", 0.0))
+	var sp: Vector3 = world_builder.custom_spawn_pos
+	var syaw: float = world_builder.custom_spawn_yaw
+
+	var force_spawn: bool = GameState.pending_custom_respawn
+	GameState.pending_custom_respawn = false
+
+	var needs_relocate: bool = force_spawn or (not world_builder.is_inside_custom_bounds(cx, cy, cz))
+	if not needs_relocate and space_state:
+		var q := PhysicsRayQueryParameters3D.create(Vector3(cx, cy + 4.0, cz), Vector3(cx, cy - 8.0, cz), 1)
+		var h: Dictionary = space_state.intersect_ray(q)
+		if h.is_empty():
+			needs_relocate = true
+		else:
+			car["y"] = float(h["position"].y) + 0.05
+
+	if needs_relocate:
+		car["x"] = sp.x
+		car["y"] = sp.y
+		car["z"] = sp.z
+		car["yaw"] = syaw
+		player_car.vel_x = 0.0
+		player_car.vel_y = 0.0
+		player_car.vel_z = 0.0
+		player_car.is_grounded = true
+		player_car.ground_normal = Vector3.UP
+		GameState.save["playerX"] = sp.x + cos(syaw) * 1.95
+		GameState.save["playerY"] = sp.y
+		GameState.save["playerZ"] = sp.z - sin(syaw) * 1.95
+		GameState.save["playerYaw"] = syaw
+
+func _physics_process(delta: float) -> void:
+	var dt: float = minf(0.05, delta)
+	if _needs_custom_spawn_snap and world_builder.custom_map_active:
+		_needs_custom_spawn_snap = false
+		_snap_entities_to_custom_map()
+
+	var m: String = GameState.mode
+	if m == "foot":
+		player_ctrl.step_foot(dt)
+	elif m == "driving":
+		player_car.step_driving_physics(dt, world_builder, sound_fx)
+	elif m == "highway_cinematic":
+		_step_highway_cinematic(dt)
 
 func _process(delta: float) -> void:
 	var dt: float = minf(0.05, delta)
@@ -101,21 +169,22 @@ func _process(delta: float) -> void:
 	if m == "title" or m == "intro":
 		_title_angle += dt * 0.25
 		var car: Dictionary = GameState.save["car"]
-		var cx: float = float(car["x"]) if bool(car.get("owned", false)) else float(GameData.WORLD_LOCATIONS["garage"]["x"])
-		var cz: float = float(car["z"]) if bool(car.get("owned", false)) else float(GameData.WORLD_LOCATIONS["garage"]["z"])
-		var pos := Vector3(cx + cos(_title_angle) * 6.5, 2.3, cz + sin(_title_angle) * 6.5)
-		player_ctrl.camera.look_at_from_position(pos, Vector3(cx, 0.8, cz), Vector3.UP)
-	elif m == "foot":
-		player_ctrl.step_foot(dt)
+		var has_pos: bool = bool(car.get("owned", false)) or world_builder.custom_map_active
+		var cx: float = float(car["x"]) if has_pos else float(GameData.WORLD_LOCATIONS["garage"]["x"])
+		var cy: float = float(car.get("y", 0.0)) if has_pos else 0.0
+		var cz: float = float(car["z"]) if has_pos else float(GameData.WORLD_LOCATIONS["garage"]["z"])
+		var pos := Vector3(cx + cos(_title_angle) * 6.5, cy + 2.3, cz + sin(_title_angle) * 6.5)
+		player_ctrl.camera.look_at_from_position(pos, Vector3(cx, cy + 0.8, cz), Vector3.UP)
 	elif m == "driving":
-		player_car.step_driving_physics(dt, world_builder, sound_fx)
 		player_ctrl.step_driving_camera(dt)
-	elif m == "highway_cinematic":
-		_step_highway_cinematic(dt)
 
 	player_car.sync_from_state(GameState.save["car"], dt)
 	world_builder.update_atmosphere(weather_now, player_ctrl.camera.position, dt)
-	_step_active_activities(dt, float(weather_now["roadWetness"]))
+	if not world_builder.custom_map_active:
+		_step_active_activities(dt, float(weather_now["roadWetness"]))
+	else:
+		world_builder.checkpoint_beacon.visible = false
+		world_builder.delivery_beacon.visible = false
 
 	var throttle_on: bool = Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP) or m == "highway_cinematic"
 	sound_fx.update_engine_audio(m == "driving" or m == "highway_cinematic", GameState.rpm, throttle_on)

@@ -64,3 +64,15 @@ Manejando:
 - R: Reposicionar auto
 - E: Bajar del auto (o iniciar carrera / entrega en la marca)
 - Backspace: Abandonar carrera
+
+6. CÓMO METER TU PROPIO MAPA EN .GLB (ROCKPORT / CALLES CON SUBIDAS Y BAJADAS)
+- Opción rápida (automática):
+  Copiá tu `.glb` adentro de:
+    godot_project/assets/maps/
+  Al ejecutar el juego (F5), `WorldBuilder` lo carga solo, genera colisiones 3D automáticas
+  para las calles, rampas, subidas/bajadas y paredes, y ubica el auto sobre el asfalto.
+- Opción editable en Godot:
+  1. Arrastrá tu `.glb` al FileSystem de Godot -> clic derecho -> "Nueva escena heredada".
+  2. Guardala como `godot_project/scenes/custom_map.tscn` (tiene prioridad sobre `assets/maps/`).
+  3. Opcional: agregá un nodo `Marker3D` llamado `CarSpawn` donde quieras aparecer (y rotalo en Y hacia donde mira el auto).
+- El auto usa raycasts 3D en las 4 ruedas para adaptarse a pendientes, puentes y saltos, gravedad en subida/bajada y deslizamiento contra paredes.

@@ -49,6 +49,8 @@ var highway_active: Dictionary = {}
 # Active delivery & race
 var active_delivery: Dictionary = {}
 var active_race: Dictionary = {}
+var custom_map_active: bool = false
+var pending_custom_respawn: bool = false
 
 func _ready() -> void:
 	save = _create_initial_save()
@@ -67,6 +69,7 @@ func _create_initial_save() -> Dictionary:
 		"ownedCars": [],
 		"trackBestLapSec": -1.0,
 		"playerX": float(GameData.WORLD_LOCATIONS["introSpawn"]["x"]),
+		"playerY": 0.0,
 		"playerZ": float(GameData.WORLD_LOCATIONS["introSpawn"]["z"]),
 		"playerYaw": -0.6,
 		"car": GameData.create_starter_car_state("coupe_84")
@@ -91,6 +94,10 @@ func load_if_exists() -> void:
 	f.close()
 	if parsed is Dictionary and parsed.has("car"):
 		save = parsed
+		if not save.has("playerY"):
+			save["playerY"] = 0.0
+		if not save["car"].has("y"):
+			save["car"]["y"] = 0.0
 		if not save["car"].has("specId"):
 			save["car"]["specId"] = "coupe_84"
 		if not save.has("ownedCars"):
@@ -98,6 +105,7 @@ func load_if_exists() -> void:
 
 func start_new_game() -> void:
 	save = _create_initial_save()
+	pending_custom_respawn = true
 	held_tool = "none"
 	held_part_id = ""
 	active_delivery = {}
@@ -371,7 +379,16 @@ func build_messages(is_night: bool) -> Array:
 	return msgs
 
 func build_minimap_blips(is_night: bool) -> Array:
-	var blips: Array = [
+	var blips: Array = []
+	var car: Dictionary = save["car"]
+	if custom_map_active:
+		if bool(car.get("owned", false)):
+			blips.append({"x": float(car["x"]), "z": float(car["z"]), "kind": "car", "label": "Tu Auto"})
+		if not gps_target.is_empty():
+			blips.append({"x": float(gps_target["x"]), "z": float(gps_target["z"]), "kind": "gps", "label": str(gps_target.get("label", "GPS"))})
+		return blips
+
+	blips = [
 		{"x": float(GameData.WORLD_LOCATIONS["garage"]["x"]), "z": float(GameData.WORLD_LOCATIONS["garage"]["z"]), "kind": "garage", "label": "Taller"},
 		{"x": float(GameData.WORLD_LOCATIONS["tunerShop"]["x"]), "z": float(GameData.WORLD_LOCATIONS["tunerShop"]["z"]), "kind": "shop", "label": "Tuner House"},
 		{"x": float(GameData.WORLD_LOCATIONS["chassisShop"]["x"]), "z": float(GameData.WORLD_LOCATIONS["chassisShop"]["z"]), "kind": "shop", "label": "Grip & Chassis"},
@@ -379,7 +396,6 @@ func build_minimap_blips(is_night: bool) -> Array:
 	]
 	if not bool(save.get("debtCollected", false)):
 		blips.append({"x": float(GameData.WORLD_LOCATIONS["debtContact"]["x"]), "z": float(GameData.WORLD_LOCATIONS["debtContact"]["z"]), "kind": "debt", "label": "Nico ($700)"})
-	var car: Dictionary = save["car"]
 	if bool(car.get("owned", false)):
 		blips.append({"x": float(car["x"]), "z": float(car["z"]), "kind": "car", "label": "Tu Auto"})
 	else:

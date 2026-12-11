@@ -31,7 +31,12 @@ var using_custom_glb: bool = false
 
 # NFS MW Driving physics & gearbox state
 var vel_x: float = 0.0
+var vel_y: float = 0.0
 var vel_z: float = 0.0
+var is_grounded: bool = true
+var ground_normal: Vector3 = Vector3.UP
+var slope_fwd_y: float = 0.0
+var landing_dip: float = 0.0
 var steer_angle: float = 0.0
 var wheel_spin: float = 0.0
 var body_roll: float = 0.0
@@ -43,6 +48,8 @@ var drift_exit_boost: float = 0.0
 var current_gear: int = 1
 var current_rpm: float = 950.0
 var shift_timer: float = 0.0
+var shift_reaction_timer: float = 0.0
+var shift_reengage_timer: float = 0.0
 var shift_cooldown: float = 0.0
 var shift_pop_timer: float = 0.0
 var tire_slip_intensity: float = 0.0
@@ -89,9 +96,16 @@ func reload_car_model() -> void:
 	_build_interaction_hitboxes(spec)
 
 func reset_gearbox() -> void:
+	vel_y = 0.0
+	is_grounded = true
+	ground_normal = Vector3.UP
+	slope_fwd_y = 0.0
+	landing_dip = 0.0
 	current_gear = 1
 	current_rpm = 950.0
 	shift_timer = 0.0
+	shift_reaction_timer = 0.0
+	shift_reengage_timer = 0.0
 	shift_cooldown = 0.0
 	shift_pop_timer = 0.0
 	tire_slip_intensity = 0.0
@@ -661,8 +675,17 @@ func sync_from_state(car: Dictionary, dt: float) -> void:
 	if str(car.get("specId", "coupe_84")) != active_spec_id:
 		reload_car_model()
 
-	position = Vector3(float(car["x"]), float(car["y"]), float(car["z"]))
-	rotation.y = float(car["yaw"])
+	position = Vector3(float(car["x"]), float(car.get("y", 0.0)), float(car["z"]))
+	var cyaw: float = float(car["yaw"])
+	var up_v: Vector3 = ground_normal.normalized()
+	var flat_f := Vector3(sin(cyaw), 0.0, cos(cyaw))
+	var r_v: Vector3 = up_v.cross(flat_f)
+	if r_v.length_squared() < 0.0001:
+		r_v = Vector3(cos(cyaw), 0.0, -sin(cyaw))
+	else:
+		r_v = r_v.normalized()
+	var f_v: Vector3 = r_v.cross(up_v).normalized()
+	transform.basis = Basis(r_v, up_v, f_v)
 	visible = bool(car.get("owned", false)) or str(GameState.save.get("narrativeStage", "")) in ["buy_first_car", "collect_debt"]
 
 	body_mat.albedo_color = Color(str(car.get("paintColor", "#7f8c8d")))
@@ -758,10 +781,15 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 		drift_exit_boost = maxf(0.0, drift_exit_boost - dt)
 	if shift_cooldown > 0.0:
 		shift_cooldown = maxf(0.0, shift_cooldown - dt)
+	if shift_reengage_timer > 0.0:
+		shift_reengage_timer = maxf(0.0, shift_reengage_timer - dt)
 	if shift_pop_timer > 0.0:
 		shift_pop_timer = maxf(0.0, shift_pop_timer - dt)
 	if GameState.shift_flash > 0.0:
-		GameState.shift_flash = maxf(0.0, GameState.shift_flash - dt * 2.6)
+		GameState.shift_flash = maxf(0.0, GameState.shift_flash - dt * 1.9)
+
+	if landing_dip > 0.0:
+		landing_dip = maxf(0.0, landing_dip - dt * 0.14)
 
 	# Geometry & Mass modifiers from CarSpec / GLB
 	var wb: float = maxf(1.6, actual_wheelbase if actual_wheelbase > 1.2 else spec.wheelbase_m)
@@ -775,13 +803,132 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 
 	var max_speed_ms: float = 12.5 if int(perf["looseBoltsCount"]) > 0 else (float(perf["topSpeedKmh"]) / 3.6) * (1.20 if GameState.nitro_active else 1.0)
 	var yaw: float = float(car["yaw"])
-	var fwd_x: float = sin(yaw)
-	var fwd_z: float = cos(yaw)
-	var right_x: float = cos(yaw)
-	var right_z: float = -sin(yaw)
+	var cur_x: float = float(car["x"])
+	var cur_y: float = float(car.get("y", 0.0))
+	var cur_z: float = float(car["z"])
 
-	var fwd_speed: float = 0.0 if in_countdown else (vel_x * fwd_x + vel_z * fwd_z)
-	var lat_speed: float = 0.0 if in_countdown else (vel_x * right_x + vel_z * right_z)
+	var flat_fwd_x: float = sin(yaw)
+	var flat_fwd_z: float = cos(yaw)
+	var flat_right_x: float = cos(yaw)
+	var flat_right_z: float = -sin(yaw)
+
+	# 4-Corner Wheel + Center Ground Raycasts (Layer 1)
+	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	var half_wb: float = wb * 0.48
+	var half_tw: float = tw * 0.48
+	var corner_offsets: Array = [
+		Vector2(half_tw, half_wb),   # FL
+		Vector2(-half_tw, half_wb),  # FR
+		Vector2(half_tw, -half_wb),  # RL
+		Vector2(-half_tw, -half_wb)  # RR
+	]
+	var hit_heights: Array = [-99999.0, -99999.0, -99999.0, -99999.0]
+	var hit_normals_sum := Vector3.ZERO
+	var valid_hits: int = 0
+	var height_sum: float = 0.0
+	var ray_top_off: float = 1.45
+	var ray_bot_off: float = 1.85 if is_grounded else 1.25
+
+	if space_state:
+		for i in range(4):
+			var off: Vector2 = corner_offsets[i]
+			var wx: float = cur_x + flat_right_x * off.x + flat_fwd_x * off.y
+			var wz: float = cur_z + flat_right_z * off.x + flat_fwd_z * off.y
+			var q := PhysicsRayQueryParameters3D.create(
+				Vector3(wx, cur_y + ray_top_off, wz),
+				Vector3(wx, cur_y - ray_bot_off, wz),
+				1
+			)
+			var h: Dictionary = space_state.intersect_ray(q)
+			if not h.is_empty():
+				var hn: Vector3 = h["normal"]
+				if hn.y >= 0.50:
+					var hy: float = float(h["position"].y)
+					hit_heights[i] = hy
+					height_sum += hy
+					hit_normals_sum += hn
+					valid_hits += 1
+
+		# Center backup ray if corners missed narrow road seams
+		if valid_hits == 0:
+			var qc := PhysicsRayQueryParameters3D.create(
+				Vector3(cur_x, cur_y + ray_top_off, cur_z),
+				Vector3(cur_x, cur_y - ray_bot_off, cur_z),
+				1
+			)
+			var hc: Dictionary = space_state.intersect_ray(qc)
+			if not hc.is_empty() and float(hc["normal"].y) >= 0.50:
+				height_sum = float(hc["position"].y)
+				hit_normals_sum = hc["normal"]
+				valid_hits = 1
+
+	if valid_hits > 0:
+		var target_y: float = height_sum / float(valid_hits)
+		var avg_hn: Vector3 = hit_normals_sum.normalized()
+		var target_normal: Vector3 = avg_hn
+
+		var has_fl: bool = hit_heights[0] > -90000.0
+		var has_fr: bool = hit_heights[1] > -90000.0
+		var has_rl: bool = hit_heights[2] > -90000.0
+		var has_rr: bool = hit_heights[3] > -90000.0
+		if (has_fl or has_fr) and (has_rl or has_rr) and (has_fl or has_rl) and (has_fr or has_rr):
+			var front_y: float = (hit_heights[0] + hit_heights[1]) * 0.5 if (has_fl and has_fr) else (hit_heights[0] if has_fl else hit_heights[1])
+			var rear_y: float = (hit_heights[2] + hit_heights[3]) * 0.5 if (has_rl and has_rr) else (hit_heights[2] if has_rl else hit_heights[3])
+			var left_y: float = (hit_heights[0] + hit_heights[2]) * 0.5 if (has_fl and has_rl) else (hit_heights[0] if has_fl else hit_heights[2])
+			var right_y: float = (hit_heights[1] + hit_heights[3]) * 0.5 if (has_fr and has_rr) else (hit_heights[1] if has_fr else hit_heights[3])
+			var p_fwd := (Vector3(flat_fwd_x, 0.0, flat_fwd_z) + Vector3.UP * clampf((front_y - rear_y) / wb, -0.95, 0.95)).normalized()
+			var p_right := (Vector3(flat_right_x, 0.0, flat_right_z) + Vector3.UP * clampf((left_y - right_y) / tw, -0.75, 0.75)).normalized()
+			var plane_n: Vector3 = p_fwd.cross(p_right).normalized()
+			if plane_n.y > 0.45:
+				target_normal = avg_hn.lerp(plane_n, 0.65).normalized()
+
+		ground_normal = ground_normal.lerp(target_normal, minf(1.0, dt * 13.0)).normalized()
+
+		if is_grounded:
+			if (cur_y - target_y) > 0.52 and vel_y > 1.5:
+				is_grounded = false
+			else:
+				var max_climb: float = maxf(0.45, Vector2(vel_x, vel_z).length() * dt * 1.65)
+				var clamped_y: float = target_y if target_y <= cur_y else minf(target_y, cur_y + max_climb)
+				var next_y: float = lerpf(cur_y, clamped_y, minf(1.0, dt * 24.0))
+				vel_y = clampf((next_y - cur_y) / maxf(0.001, dt), -14.0, 14.0)
+				cur_y = next_y
+		else:
+			vel_y -= 20.0 * dt
+			cur_y += vel_y * dt
+			if cur_y <= target_y + 0.08 and vel_y <= 1.5:
+				landing_dip = clampf(-vel_y * 0.0045, 0.0, 0.036)
+				if vel_y < -4.5:
+					sound_ref.play_clunk()
+				cur_y = target_y
+				vel_y = 0.0
+				is_grounded = true
+	else:
+		is_grounded = false
+		vel_y -= 20.0 * dt
+		cur_y += vel_y * dt
+		ground_normal = ground_normal.lerp(Vector3.UP, minf(1.0, dt * 3.5)).normalized()
+
+	car["y"] = cur_y
+
+	# 3D Slope Tangent Frame
+	var up_vec: Vector3 = ground_normal.normalized()
+	var flat_fwd_v := Vector3(flat_fwd_x, 0.0, flat_fwd_z)
+	var right_vec: Vector3 = up_vec.cross(flat_fwd_v)
+	if right_vec.length_squared() < 0.0001:
+		right_vec = Vector3(flat_right_x, 0.0, flat_right_z)
+	else:
+		right_vec = right_vec.normalized()
+	var fwd_vec: Vector3 = right_vec.cross(up_vec).normalized()
+	slope_fwd_y = fwd_vec.y
+
+	var horiz_fwd_x: float = flat_fwd_x
+	var horiz_fwd_z: float = flat_fwd_z
+	var horiz_right_x: float = flat_right_x
+	var horiz_right_z: float = flat_right_z
+
+	var fwd_speed: float = 0.0 if in_countdown else (vel_x * horiz_fwd_x + vel_z * horiz_fwd_z)
+	var lat_speed: float = 0.0 if in_countdown else (vel_x * horiz_right_x + vel_z * horiz_right_z)
 
 	# Gearbox Ratios & RPM-Driven Torque Curve
 	var ratios: PackedFloat32Array = spec.gear_ratios
@@ -798,13 +945,15 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 	if in_countdown:
 		current_gear = 1
 		shift_timer = 0.0
+		shift_reaction_timer = 0.0
 		GameState.is_shifting = false
 		var target_rev: float = (eff_redline * 0.82 + sin(Time.get_ticks_msec() * 0.03) * 260.0) if wants_gas else 960.0
 		current_rpm = lerpf(current_rpm, target_rev, minf(1.0, dt * 11.0))
 		GameState.turbo_boost_bar = lerpf(GameState.turbo_boost_bar, 0.45 if (wants_gas and has_turbo) else 0.0, minf(1.0, dt * 6.0))
-	elif fwd_speed < -0.4 or (fwd_speed <= 0.5 and brake > 0.0 and throttle == 0.0):
+	elif fwd_speed < -0.35 or (fwd_speed <= 0.35 and brake > 0.0 and throttle == 0.0):
 		current_gear = -1
 		shift_timer = 0.0
+		shift_reaction_timer = 0.0
 		GameState.is_shifting = false
 		var rev_wheel_rpm: float = (absf(minf(0.0, fwd_speed)) / (wheel_r * TAU)) * 60.0
 		var target_rev_rpm: float = clampf(980.0 + rev_wheel_rpm * 3.15 * eff_final, 950.0, eff_redline * 0.90)
@@ -826,34 +975,56 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 		if shift_timer > 0.0:
 			shift_timer = maxf(0.0, shift_timer - dt)
 			GameState.is_shifting = true
-			current_rpm = lerpf(current_rpm, target_rpm, minf(1.0, dt * 14.0))
-			GameState.turbo_boost_bar = lerpf(GameState.turbo_boost_bar, 0.05, minf(1.0, dt * 16.0))
-		else:
+			current_rpm = lerpf(current_rpm, target_rpm, minf(1.0, dt * 8.5))
+			GameState.turbo_boost_bar = lerpf(GameState.turbo_boost_bar, 0.05, minf(1.0, dt * 14.0))
+			if shift_timer <= 0.0:
+				shift_reengage_timer = 0.14
+		elif shift_reaction_timer > 0.0:
+			shift_reaction_timer = maxf(0.0, shift_reaction_timer - dt)
 			GameState.is_shifting = false
-			current_rpm = lerpf(current_rpm, target_rpm, minf(1.0, dt * 15.0))
-
-			# Auto-manual upshift when hitting shift point
-			var upshift_rpm: float = lerpf(eff_redline * 0.72, eff_redline - 180.0, throttle)
-			if shift_cooldown <= 0.0 and current_gear < ratios.size() and throttle > 0.1 and not handbrake and current_rpm >= upshift_rpm:
+			var limiter_rpm: float = eff_redline - 90.0 + sin(Time.get_ticks_msec() * 0.05) * 110.0
+			current_rpm = lerpf(current_rpm, clampf(maxf(target_rpm, limiter_rpm), 920.0, eff_redline + 120.0), minf(1.0, dt * 14.0))
+			if throttle <= 0.05 or handbrake:
+				shift_reaction_timer = 0.0
+			elif shift_reaction_timer <= 0.0:
 				current_gear += 1
-				var tuned_shift: float = spec.shift_time_sec * (0.76 if int(perf["hp"]) > int(spec.base_hp) + 45 else 1.0)
-				shift_timer = clampf(tuned_shift, 0.11, 0.34)
-				shift_cooldown = 0.38
+				var tuned_shift: float = spec.shift_time_sec * (0.80 if int(perf["hp"]) > int(spec.base_hp) + 45 else 1.0)
+				shift_timer = clampf(tuned_shift, 0.18, 0.85)
+				shift_cooldown = 0.42
 				GameState.shift_flash = 1.0
 				if has_turbo or has_loud_exhaust:
-					shift_pop_timer = 0.11
+					shift_pop_timer = 0.14
 				sound_ref.play_shift(has_turbo, true)
+		else:
+			GameState.is_shifting = false
+			current_rpm = lerpf(current_rpm, target_rpm, minf(1.0, dt * 14.0))
 
-			# Auto-manual downshift when dropping below powerband
+			# Auto-manual upshift: wait reaction delay near redline before clutching in
+			var upshift_rpm: float = lerpf(eff_redline * 0.72, eff_redline - 220.0, throttle)
+			if shift_cooldown <= 0.0 and current_gear < ratios.size() and throttle > 0.1 and not handbrake and current_rpm >= upshift_rpm:
+				var react_time: float = spec.shift_reaction_delay * (0.80 if int(perf["hp"]) > int(spec.base_hp) + 45 else 1.0)
+				if react_time > 0.02:
+					shift_reaction_timer = react_time
+				else:
+					current_gear += 1
+					var tuned_shift: float = spec.shift_time_sec * (0.80 if int(perf["hp"]) > int(spec.base_hp) + 45 else 1.0)
+					shift_timer = clampf(tuned_shift, 0.18, 0.85)
+					shift_cooldown = 0.42
+					GameState.shift_flash = 1.0
+					if has_turbo or has_loud_exhaust:
+						shift_pop_timer = 0.14
+					sound_ref.play_shift(has_turbo, true)
+
+			# Auto-manual downshift when dropping below powerband (e.g. climbing hills!)
 			elif shift_cooldown <= 0.0 and current_gear > 1:
-				var down_thresh: float = 2950.0 if throttle > 0.5 else 2100.0
+				var down_thresh: float = 3100.0 if throttle > 0.5 else 2100.0
 				var prev_ratio: float = float(ratios[current_gear - 2])
 				var projected_rpm: float = wheel_rpm * prev_ratio * eff_final
 				if current_rpm < down_thresh and projected_rpm < eff_redline * 0.88:
 					current_gear -= 1
-					shift_timer = 0.13
-					shift_cooldown = 0.36
-					GameState.shift_flash = 0.65
+					shift_timer = 0.22
+					shift_cooldown = 0.40
+					GameState.shift_flash = 0.70
 					sound_ref.play_shift(false, false)
 
 		# Turbo spool builds above 2600 RPM under throttle
@@ -871,21 +1042,34 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 	var traction_mult: float = lerpf(1.0, launch_bite, low_speed_t)
 
 	var accel: float = 0.0
-	if throttle > 0.0 and not GameState.is_shifting and current_gear >= 1:
-		var g_ratio_now: float = float(ratios[clampi(current_gear - 1, 0, ratios.size() - 1)])
-		var torque_curve: float = _eval_torque_curve(current_rpm, spec.peak_torque_rpm, eff_redline)
-		var spool_mult: float = 1.0 + GameState.turbo_boost_bar * 0.16
-		var dt_eff: float = 0.88 if dt_mode == 1 else (0.90 if dt_mode == 0 else 0.85)
-		var wheel_force_n: float = (float(perf["torque"]) * torque_curve * spool_mult * g_ratio_now * eff_final * dt_eff) / wheel_r
-		var nitro_mult: float = 1.58 if GameState.nitro_active else 1.0
-		var exit_mult: float = 1.20 if drift_exit_boost > 0.0 else 1.0
-		var speed_headroom: float = clampf(1.0 - pow(maxf(0.0, fwd_speed) / maxf(10.0, max_speed_ms * 1.05), 4.0), 0.0, 1.0)
-		accel = (wheel_force_n / mass_kg) * traction_mult * nitro_mult * exit_mult * speed_headroom
-	if brake > 0.0:
-		if fwd_speed > 1.2:
-			accel -= 21.0 * float(perf["brakePower"]) * (0.85 + 0.15 * mass_ratio)
-		else:
-			accel -= 5.8 * (0.9 + 0.1 * mass_ratio)
+	if is_grounded:
+		if throttle > 0.0:
+			if fwd_speed < -0.35:
+				accel += 20.0 * float(perf["brakePower"]) * (0.85 + 0.15 * mass_ratio)
+			elif not GameState.is_shifting and current_gear >= 1:
+				var g_ratio_now: float = float(ratios[clampi(current_gear - 1, 0, ratios.size() - 1)])
+				var torque_curve: float = _eval_torque_curve(current_rpm, spec.peak_torque_rpm, eff_redline)
+				var spool_mult: float = 1.0 + GameState.turbo_boost_bar * 0.16
+				var dt_eff: float = 0.88 if dt_mode == 1 else (0.90 if dt_mode == 0 else 0.85)
+				var wheel_force_n: float = (float(perf["torque"]) * torque_curve * spool_mult * g_ratio_now * eff_final * dt_eff) / wheel_r
+				var nitro_mult: float = 1.58 if GameState.nitro_active else 1.0
+				var exit_mult: float = 1.20 if drift_exit_boost > 0.0 else 1.0
+				var clutch_bite: float = 1.0 - (shift_reengage_timer / 0.14) * 0.55 if shift_reengage_timer > 0.0 else 1.0
+				var react_taper: float = 0.55 if shift_reaction_timer > 0.0 else 1.0
+				var speed_headroom: float = clampf(1.0 - pow(maxf(0.0, fwd_speed) / maxf(10.0, max_speed_ms * 1.05), 4.0), 0.0, 1.0)
+				accel = (wheel_force_n / mass_kg) * traction_mult * nitro_mult * exit_mult * clutch_bite * react_taper * speed_headroom
+		if brake > 0.0:
+			if fwd_speed > 0.35:
+				accel -= 21.0 * float(perf["brakePower"]) * (0.85 + 0.15 * mass_ratio)
+			elif throttle == 0.0:
+				accel -= 6.5 * (0.9 + 0.1 * mass_ratio)
+
+		# Uphill / downhill slope gravity along car tangent
+		var slope_grav: float = -9.81 * slope_fwd_y * 1.15
+		if absf(fwd_speed) < 0.7 and (brake > 0.0 or handbrake or (throttle == 0.0 and absf(slope_fwd_y) < 0.16)):
+			slope_grav = 0.0
+		accel += slope_grav
+
 	prev_accel = lerpf(prev_accel, accel, minf(1.0, dt * 10.0))
 
 	# Realistic Quadratic Aerodynamic Drag + Rolling Resistance
@@ -893,12 +1077,12 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 	var top_ratio: float = float(ratios[ratios.size() - 1])
 	var est_top_force: float = (float(perf["torque"]) * 0.88 * top_ratio * eff_final * 0.87) / wheel_r
 	var aero_k: float = maxf(0.00042, ((est_top_force / mass_kg) - 0.16) / (est_vmax_top * est_vmax_top))
-	var drag: float = aero_k * fwd_speed * absf(fwd_speed) + (signf(fwd_speed) * 0.22 if absf(fwd_speed) > 0.05 else 0.0)
+	var drag: float = aero_k * fwd_speed * absf(fwd_speed) + ((signf(fwd_speed) * 0.22 if is_grounded else 0.05) if absf(fwd_speed) > 0.05 else 0.0)
 
 	var next_fwd: float = 0.0 if in_countdown else fwd_speed + (accel - drag) * dt
-	if throttle == 0.0 and brake == 0.0 and absf(next_fwd) < 0.15:
+	if is_grounded and throttle == 0.0 and brake == 0.0 and absf(next_fwd) < 0.18 and absf(slope_fwd_y) < 0.16:
 		next_fwd = 0.0
-	next_fwd = clampf(next_fwd, -13.0, max_speed_ms)
+	next_fwd = clampf(next_fwd, -13.0, max_speed_ms * (1.08 if slope_fwd_y < -0.05 else 1.0))
 
 	# Weighty, Progressive NFS MW Turn-In & Self-Centering
 	var speed_factor: float = minf(1.0, absf(next_fwd) / 5.5)
@@ -910,23 +1094,24 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 	# Drivetrain & Front Bias Cornering Character
 	var bias_turn_mod: float = 1.0 - (spec.front_weight_bias - 0.50) * 1.25
 	var dt_turn_mod: float = 1.06 if dt_mode == 2 else 1.0
-	if dt_mode == 0: # FWD power understeer
+	if dt_mode == 0:
 		dt_turn_mod = (1.0 - throttle * 0.22 * (absf(steer_angle) / 0.55)) + maxf(0.0, weight_transfer) * 0.75
-	elif dt_mode == 1: # RWD throttle oversteer
+	elif dt_mode == 1:
 		dt_turn_mod = 1.0 + throttle * 0.28 * spec.drift_slip_factor * minf(1.0, absf(steer_angle) / 0.42)
-	else: # AWD controllable 4-wheel drift
+	else:
 		dt_turn_mod = 1.06 + throttle * 0.14 * spec.drift_slip_factor * minf(1.0, absf(steer_angle) / 0.42)
 
 	var hb_yaw_mult: float = (1.42 * spec.drift_slip_factor) if (handbrake and absf(next_fwd) > 4.0) else 1.0
-	var turn_rate: float = steer_angle * 2.55 * wb_agility * bias_turn_mod * dt_turn_mod * hb_yaw_mult * speed_factor * (1.0 if next_fwd >= -0.2 else -1.0)
+	var turn_authority: float = 1.0 if is_grounded else 0.08
+	var turn_rate: float = steer_angle * 2.55 * wb_agility * bias_turn_mod * dt_turn_mod * hb_yaw_mult * speed_factor * turn_authority * (1.0 if next_fwd >= -0.2 else -1.0)
 
 	# Slip angle & NFS MW Countersteer Stability Assist
 	var slip_angle: float = 0.0
-	if not in_countdown and absf(next_fwd) > 2.5:
+	if not in_countdown and is_grounded and absf(next_fwd) > 2.5:
 		slip_angle = atan2(lat_speed, absf(next_fwd))
 	GameState.drift_angle_deg = rad_to_deg(slip_angle)
 
-	if not handbrake and absf(slip_angle) > 0.28:
+	if is_grounded and not handbrake and absf(slip_angle) > 0.28:
 		var excess: float = clampf(absf(slip_angle) - 0.28, 0.0, 0.65)
 		var counter_yaw: float = -signf(slip_angle) * excess * spec.stability_assist * 2.85 * dt
 		yaw += counter_yaw
@@ -938,17 +1123,19 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 	var aero_downforce: float = (0.36 if bool(perf["hasAero"]) else 0.10) * pow(minf(1.0, absf(next_fwd) / 55.0), 2.0)
 	var eff_grip: float = (float(perf["effectiveGrip"]) + aero_downforce) * tw_stability
 	var lat_damp: float = 5.0 + eff_grip * 5.8
-	if handbrake:
+	if not is_grounded:
+		lat_damp = 0.45
+	elif handbrake:
 		lat_damp = 1.65
 	elif dt_mode == 1 and throttle > 0.5 and absf(steer_in) > 0.1 and current_gear <= 3:
-		lat_damp = 3.4 + eff_grip * 3.8 # RWD powerslide freedom
+		lat_damp = 3.4 + eff_grip * 3.8
 	elif GameState.nitro_active:
-		lat_damp += 2.4 # Nitro pulls straight out of drift
+		lat_damp += 2.4
 
 	var next_lat: float = 0.0 if in_countdown else lerpf(lat_speed, 0.0, minf(1.0, dt * lat_damp))
 
 	# Drift exit surge on releasing handbrake with gas
-	if was_handbraking and not handbrake and absf(lat_speed) > 2.5 and throttle > 0.0 and not in_countdown:
+	if is_grounded and was_handbraking and not handbrake and absf(lat_speed) > 2.5 and throttle > 0.0 and not in_countdown:
 		next_fwd = minf(max_speed_ms, next_fwd + minf(3.8, absf(lat_speed) * 0.28))
 		drift_exit_boost = 0.60
 	was_handbraking = handbrake and (not in_countdown)
@@ -958,30 +1145,91 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 	var n_right_x: float = cos(yaw)
 	var n_right_z: float = -sin(yaw)
 
+	# Uphill/downhill pitch reduces horizontal ground projection slightly: cos(asin(slope_fwd_y))
+	var slope_horiz_cos: float = sqrt(maxf(0.15, 1.0 - slope_fwd_y * slope_fwd_y)) if is_grounded else 1.0
 	if in_countdown:
 		vel_x = 0.0
 		vel_z = 0.0
 		GameState.speed_ms = 0.0
 		GameState.drift_angle_deg = 0.0
 	else:
-		vel_x = n_fwd_x * next_fwd + n_right_x * next_lat
-		vel_z = n_fwd_z * next_fwd + n_right_z * next_lat
-		GameState.speed_ms = Vector2(vel_x, vel_z).length()
+		var eff_fwd_horiz: float = next_fwd * slope_horiz_cos
+		vel_x = n_fwd_x * eff_fwd_horiz + n_right_x * next_lat
+		vel_z = n_fwd_z * eff_fwd_horiz + n_right_z * next_lat
+		GameState.speed_ms = Vector2(vel_x, vel_z).length() / maxf(0.5, slope_horiz_cos)
 
-	var nx: float = clampf(float(car["x"]) + vel_x * dt, -265.0, 315.0)
-	var nz: float = clampf(float(car["z"]) + vel_z * dt, -205.0, 195.0)
-	if not world_ref.collides_point(nx, float(car["z"]), 1.35):
-		car["x"] = nx
-	else:
-		vel_x *= -0.28
-		sound_ref.play_clunk()
-	if not world_ref.collides_point(float(car["x"]), nz, 1.35):
-		car["z"] = nz
-	else:
-		vel_z *= -0.28
-		sound_ref.play_clunk()
+	var nx: float = cur_x + vel_x * dt
+	var nz: float = cur_z + vel_z * dt
 
-	# True radius wheel spin, steering & suspension roll/pitch (including gear-shift nod!)
+	if not world_ref.custom_map_active:
+		nx = clampf(nx, -265.0, 315.0)
+		nz = clampf(nz, -205.0, 195.0)
+		if not world_ref.collides_point(nx, cur_z, 1.35):
+			car["x"] = nx
+		else:
+			vel_x *= -0.28
+			sound_ref.play_clunk()
+		if not world_ref.collides_point(float(car["x"]), nz, 1.35):
+			car["z"] = nz
+		else:
+			vel_z *= -0.28
+			sound_ref.play_clunk()
+	else:
+		# 3D Wall & Guardrail Sliding Collision against custom map Layer 1
+		if space_state:
+			var probe_dirs: Array = [
+				{"dir": fwd_vec, "dist": wb * 0.5 + 0.95},
+				{"dir": -fwd_vec, "dist": wb * 0.5 + 0.90},
+				{"dir": right_vec, "dist": tw * 0.5 + 0.42},
+				{"dir": -right_vec, "dist": tw * 0.5 + 0.42},
+				{"dir": (fwd_vec * 0.72 + right_vec * 0.69).normalized(), "dist": 1.65},
+				{"dir": (fwd_vec * 0.72 - right_vec * 0.69).normalized(), "dist": 1.65}
+			]
+			var test_pos := Vector3(nx, cur_y + 0.84, nz)
+			for pd in probe_dirs:
+				var dvec: Vector3 = pd["dir"]
+				var dlen: float = float(pd["dist"])
+				var qb := PhysicsRayQueryParameters3D.create(test_pos, test_pos + dvec * dlen, 1)
+				var hb: Dictionary = space_state.intersect_ray(qb)
+				if not hb.is_empty():
+					var hn: Vector3 = hb["normal"]
+					if absf(hn.y) < 0.52:
+						var hit_p: Vector3 = hb["position"]
+						var cur_dist: float = Vector2(hit_p.x - test_pos.x, hit_p.z - test_pos.z).length()
+						var pen: float = dlen - cur_dist
+						if pen > 0.0:
+							var n2 := Vector2(hn.x, hn.z)
+							if n2.length_squared() > 0.0001:
+								n2 = n2.normalized()
+								test_pos.x += n2.x * pen
+								test_pos.z += n2.y * pen
+								var v_into: float = vel_x * n2.x + vel_z * n2.y
+								if v_into < 0.0:
+									if v_into < -3.2:
+										sound_ref.play_clunk()
+									vel_x -= n2.x * v_into * 1.15
+									vel_z -= n2.y * v_into * 1.15
+									vel_x *= 0.94
+									vel_z *= 0.94
+			nx = test_pos.x
+			nz = test_pos.z
+
+		if not world_ref.is_inside_custom_bounds(nx, cur_y, nz):
+			var sp: Vector3 = world_ref.custom_spawn_pos
+			car["x"] = sp.x
+			car["y"] = sp.y
+			car["z"] = sp.z
+			car["yaw"] = world_ref.custom_spawn_yaw
+			vel_x = 0.0
+			vel_y = 0.0
+			vel_z = 0.0
+			is_grounded = true
+			GameState.show_toast("Volviste al inicio del tramo.")
+		else:
+			car["x"] = nx
+			car["z"] = nz
+
+	# True radius wheel spin, steering & suspension roll/pitch (including gear-shift nod & landing!)
 	wheel_spin += (next_fwd / wheel_r) * dt
 	for key in wheels.keys():
 		var w_ref: Dictionary = wheels[key]
@@ -989,20 +1237,22 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 		if key == "wheel_fl" or key == "wheel_fr":
 			w_ref["steer"].rotation.y = steer_angle * 0.78
 
-	var stiff_roll: float = maxf(0.3, spec.suspension_stiffness * tw_stability)
-	var stiff_pitch: float = maxf(0.3, spec.suspension_stiffness * (wb / 2.5))
-	var shift_dip: float = 0.024 if GameState.is_shifting else 0.0
-	body_roll = lerpf(body_roll, -steer_in * minf(0.08, GameState.speed_ms * 0.0024) / stiff_roll, minf(1.0, dt * 10.0))
-	body_pitch = lerpf(body_pitch, (-prev_accel * 0.0038 / stiff_pitch) + shift_dip, minf(1.0, dt * 10.0))
+	var stiff_roll: float = maxf(0.55, spec.suspension_stiffness * tw_stability)
+	var stiff_pitch: float = maxf(0.55, spec.suspension_stiffness * (wb / 2.5))
+	var shift_dip: float = 0.009 if GameState.is_shifting else 0.0
+	var target_roll: float = clampf(-steer_angle * minf(0.036, GameState.speed_ms * 0.0011) / stiff_roll, -0.040, 0.040)
+	var target_pitch: float = clampf(-prev_accel * 0.0013 / stiff_pitch, -0.022, 0.032) + shift_dip + landing_dip
+	body_roll = lerpf(body_roll, target_roll, minf(1.0, dt * 9.0))
+	body_pitch = lerpf(body_pitch, target_pitch, minf(1.0, dt * 9.5))
 	chassis_pivot.rotation.z = body_roll
 	chassis_pivot.rotation.x = body_pitch
 
-	# Tire Smoke & Screech Intensity
-	var drift_slip: float = clampf((absf(GameState.drift_angle_deg) - 9.0) / 26.0, 0.0, 1.0) if GameState.speed_ms > 5.0 else 0.0
-	var hb_slide: float = 0.75 if (handbrake and GameState.speed_ms > 4.5 and not in_countdown) else 0.0
-	var launch_spin: float = 0.45 if (in_countdown and wants_gas) else 0.0
+	# Tire Smoke & Screech Intensity (only when grounded!)
+	var drift_slip: float = clampf((absf(GameState.drift_angle_deg) - 9.0) / 26.0, 0.0, 1.0) if (is_grounded and GameState.speed_ms > 5.0) else 0.0
+	var hb_slide: float = 0.75 if (is_grounded and handbrake and GameState.speed_ms > 4.5 and not in_countdown) else 0.0
+	var launch_spin: float = 0.45 if (is_grounded and in_countdown and wants_gas) else 0.0
 	tire_slip_intensity = maxf(drift_slip, maxf(hb_slide, launch_spin))
-	var emit_smoke: bool = tire_slip_intensity > 0.25
+	var emit_smoke: bool = is_grounded and tire_slip_intensity > 0.25
 	if smoke_rl:
 		smoke_rl.emitting = emit_smoke
 	if smoke_rr:
@@ -1014,4 +1264,5 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 	GameState.gear = current_gear
 	GameState.rpm = current_rpm
 
-	set_lights(GameState.headlights_on, brake > 0.0 and fwd_speed > 0.5, GameState.nitro_active)
+	var is_braking_lights: bool = (brake > 0.0 and fwd_speed > 0.35) or (throttle > 0.0 and fwd_speed < -0.35) or (current_gear == -1 and absf(fwd_speed) > 0.2)
+	set_lights(GameState.headlights_on, is_braking_lights, GameState.nitro_active)

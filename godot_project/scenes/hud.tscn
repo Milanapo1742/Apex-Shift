@@ -1,0 +1,620 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/hud_controller.gd" id="1_hud"]
+[ext_resource type="Script" path="res://scripts/minimap_control.gd" id="2_minimap"]
+[ext_resource type="Script" path="res://scripts/tachometer_control.gd" id="3_tacho"]
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_topbar"]
+content_margin_left = 16.0
+content_margin_top = 8.0
+content_margin_right = 16.0
+content_margin_bottom = 8.0
+bg_color = Color(0.035, 0.045, 0.075, 0.88)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 2
+border_color = Color(0.96, 0.62, 0.04, 0.35)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_amber"]
+content_margin_left = 16.0
+content_margin_top = 12.0
+content_margin_right = 16.0
+content_margin_bottom = 12.0
+bg_color = Color(0.04, 0.05, 0.085, 0.94)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.96, 0.62, 0.04, 0.85)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_cyan"]
+content_margin_left = 16.0
+content_margin_top = 12.0
+content_margin_right = 16.0
+content_margin_bottom = 12.0
+bg_color = Color(0.035, 0.048, 0.082, 0.96)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.024, 0.714, 0.831, 0.85)
+corner_radius_top_left = 10
+corner_radius_top_right = 10
+corner_radius_bottom_right = 10
+corner_radius_bottom_left = 10
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_toast"]
+content_margin_left = 18.0
+content_margin_top = 7.0
+content_margin_right = 18.0
+content_margin_bottom = 7.0
+bg_color = Color(0.04, 0.06, 0.1, 0.92)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.13, 0.83, 0.93, 0.6)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_badge"]
+content_margin_left = 12.0
+content_margin_top = 6.0
+content_margin_right = 12.0
+content_margin_bottom = 6.0
+bg_color = Color(0.04, 0.05, 0.085, 0.85)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 1, 1, 0.18)
+corner_radius_top_left = 8
+corner_radius_top_right = 8
+corner_radius_bottom_right = 8
+corner_radius_bottom_left = 8
+
+[node name="HUD" type="CanvasLayer"]
+script = ExtResource("1_hud")
+
+[node name="HudRoot" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="TopBar" type="PanelContainer" parent="HudRoot"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 14.0
+offset_top = 12.0
+offset_right = -14.0
+offset_bottom = 52.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_topbar")
+
+[node name="TopRow" type="HBoxContainer" parent="HudRoot/TopBar"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="DayWeatherLabel" type="Label" parent="HudRoot/TopBar/TopRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.84, 0.88, 0.94, 1)
+theme_override_font_sizes/font_size = 13
+text = "DÍA 1 · 09:35  |  Despejado (0% mojado)"
+
+[node name="CarSpecLabel" type="Label" parent="HudRoot/TopBar/TopRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.984, 0.749, 0.141, 1)
+theme_override_font_sizes/font_size = 13
+text = "Coupé 84 Base · RWD · CLASE D · 105 HP"
+horizontal_alignment = 1
+
+[node name="EconomyLabel" type="Label" parent="HudRoot/TopBar/TopRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.133, 0.827, 0.933, 1)
+theme_override_font_sizes/font_size = 13
+text = "$0   ·   0 REP"
+horizontal_alignment = 2
+
+[node name="Minimap" type="Control" parent="HudRoot"]
+layout_mode = 1
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_left = 18.0
+offset_top = -182.0
+offset_right = 180.0
+offset_bottom = -20.0
+grow_vertical = 0
+mouse_filter = 2
+script = ExtResource("2_minimap")
+
+[node name="Tachometer" type="Control" parent="HudRoot"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -244.0
+offset_top = -244.0
+offset_right = -18.0
+offset_bottom = -18.0
+grow_horizontal = 0
+grow_vertical = 0
+mouse_filter = 2
+script = ExtResource("3_tacho")
+
+[node name="Crosshair" type="Control" parent="HudRoot"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -4.0
+offset_top = -4.0
+offset_right = 4.0
+offset_bottom = 4.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+
+[node name="Dot" type="ColorRect" parent="HudRoot/Crosshair"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.961, 0.62, 0.043, 1)
+
+[node name="PromptPanel" type="PanelContainer" parent="HudRoot"]
+visible = false
+layout_mode = 1
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -200.0
+offset_top = -168.0
+offset_right = 200.0
+offset_bottom = -70.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_amber")
+
+[node name="VBox" type="VBoxContainer" parent="HudRoot/PromptPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/separation = 3
+
+[node name="PromptTitle" type="Label" parent="HudRoot/PromptPanel/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "Objeto"
+
+[node name="PromptSub" type="Label" parent="HudRoot/PromptPanel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.58, 0.639, 0.722, 1)
+theme_override_font_sizes/font_size = 12
+text = "Descripción"
+
+[node name="PromptHint" type="Label" parent="HudRoot/PromptPanel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.984, 0.749, 0.141, 1)
+theme_override_font_sizes/font_size = 13
+text = "[E] Interactuar"
+
+[node name="PromptBar" type="ProgressBar" parent="HudRoot/PromptPanel/VBox"]
+visible = false
+layout_mode = 2
+mouse_filter = 2
+max_value = 1.0
+show_percentage = false
+
+[node name="HandBadgePanel" type="PanelContainer" parent="HudRoot"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -310.0
+offset_top = -54.0
+offset_right = -18.0
+offset_bottom = -18.0
+grow_horizontal = 0
+grow_vertical = 0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_badge")
+
+[node name="HandBadgeLabel" type="Label" parent="HudRoot/HandBadgePanel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.984, 0.749, 0.141, 1)
+theme_override_font_sizes/font_size = 13
+text = "[TAB] Celular"
+horizontal_alignment = 2
+
+[node name="ToastPanel" type="PanelContainer" parent="HudRoot"]
+visible = false
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -260.0
+offset_top = 62.0
+offset_right = 260.0
+offset_bottom = 98.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_toast")
+
+[node name="ToastLabel" type="Label" parent="HudRoot/ToastPanel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.133, 0.827, 0.933, 1)
+theme_override_font_sizes/font_size = 13
+text = "Notificación"
+horizontal_alignment = 1
+
+[node name="RacePanel" type="PanelContainer" parent="HudRoot"]
+visible = false
+layout_mode = 0
+offset_left = 18.0
+offset_top = 66.0
+offset_right = 330.0
+offset_bottom = 152.0
+theme_override_styles/panel = SubResource("StyleBoxFlat_amber")
+
+[node name="VBox" type="VBoxContainer" parent="HudRoot/RacePanel"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="RaceLabel" type="Label" parent="HudRoot/RacePanel/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Carrera Activa"
+
+[node name="AbandonButton" type="Button" parent="HudRoot/RacePanel/VBox"]
+layout_mode = 2
+text = "Abandonar Carrera [Backspace]"
+
+[node name="CountdownLabel" type="Label" parent="HudRoot"]
+visible = false
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -120.0
+offset_top = -70.0
+offset_right = 120.0
+offset_bottom = 30.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_colors/font_color = Color(0.961, 0.62, 0.043, 1)
+theme_override_colors/font_outline_color = Color(0, 0, 0, 0.9)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 64
+text = "3"
+horizontal_alignment = 1
+
+[node name="DeliveryPanel" type="PanelContainer" parent="HudRoot"]
+visible = false
+layout_mode = 1
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -350.0
+offset_top = 66.0
+offset_right = -18.0
+offset_bottom = 108.0
+grow_horizontal = 0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_cyan")
+
+[node name="DeliveryLabel" type="Label" parent="HudRoot/DeliveryPanel"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.133, 0.827, 0.933, 1)
+theme_override_font_sizes/font_size = 13
+text = "Entrega activa"
+horizontal_alignment = 2
+
+[node name="HighwayCinePanel" type="PanelContainer" parent="HudRoot"]
+visible = false
+layout_mode = 1
+anchors_preset = 7
+anchor_left = 0.5
+anchor_top = 1.0
+anchor_right = 0.5
+anchor_bottom = 1.0
+offset_left = -240.0
+offset_top = -86.0
+offset_right = 240.0
+offset_bottom = -32.0
+grow_horizontal = 2
+grow_vertical = 0
+theme_override_styles/panel = SubResource("StyleBoxFlat_cyan")
+
+[node name="HighwayCineLabel" type="Label" parent="HudRoot/HighwayCinePanel"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "VIAJE EN AUTOPISTA · [ESPACIO] Saltar"
+horizontal_alignment = 1
+
+[node name="TitleOverlay" type="ColorRect" parent="."]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.02, 0.03, 0.05, 0.84)
+
+[node name="TitleCard" type="PanelContainer" parent="TitleOverlay"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -240.0
+offset_top = -135.0
+offset_right = 240.0
+offset_bottom = 135.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_amber")
+
+[node name="VBox" type="VBoxContainer" parent="TitleOverlay/TitleCard"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="TitleHeader" type="Label" parent="TitleOverlay/TitleCard/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.961, 0.62, 0.043, 1)
+theme_override_font_sizes/font_size = 28
+text = "APEX SHIFT"
+horizontal_alignment = 1
+
+[node name="TitleSub" type="Label" parent="TitleOverlay/TitleCard/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.75, 0.81, 0.89, 1)
+theme_override_font_sizes/font_size = 13
+text = "Mundo abierto · Taller manual · Conducción NFS MW (Godot 4.7)"
+horizontal_alignment = 1
+
+[node name="NewGameButton" type="Button" parent="TitleOverlay/TitleCard/VBox"]
+layout_mode = 2
+text = "Nueva Carrera (Empezar de 0)"
+
+[node name="ContinueButton" type="Button" parent="TitleOverlay/TitleCard/VBox"]
+layout_mode = 2
+text = "Continuar Partida Guardada"
+
+[node name="IntroOverlay" type="ColorRect" parent="."]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0.03, 0.02, 0.025, 0.9)
+
+[node name="IntroCard" type="PanelContainer" parent="IntroOverlay"]
+layout_mode = 1
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -270.0
+offset_top = -135.0
+offset_right = 270.0
+offset_bottom = 135.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_amber")
+
+[node name="VBox" type="VBoxContainer" parent="IntroOverlay/IntroCard"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="IntroTitle" type="Label" parent="IntroOverlay/IntroCard/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.937, 0.267, 0.267, 1)
+theme_override_font_sizes/font_size = 20
+text = "REDADA EN EL PUERTO"
+horizontal_alignment = 1
+
+[node name="IntroText" type="Label" parent="IntroOverlay/IntroCard/VBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "Te incautaron tu auto anterior en una carrera clandestina.
+Salís a pie sin un peso. Nico te debe $700 en la esquina
+y en el Lote de Usados venden un Coupé 84 por $650."
+horizontal_alignment = 1
+autowrap_mode = 2
+
+[node name="StartButton" type="Button" parent="IntroOverlay/IntroCard/VBox"]
+layout_mode = 2
+text = "Salir al Callejón [Empezar]"
+
+[node name="PhonePanel" type="PanelContainer" parent="."]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -255.0
+offset_top = -245.0
+offset_right = 255.0
+offset_bottom = 245.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_cyan")
+
+[node name="VBox" type="VBoxContainer" parent="PhonePanel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Tabs" type="HBoxContainer" parent="PhonePanel/VBox"]
+layout_mode = 2
+
+[node name="TabWeather" type="Button" parent="PhonePanel/VBox/Tabs"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Clima 100%"
+
+[node name="TabMessages" type="Button" parent="PhonePanel/VBox/Tabs"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Mensajes/GPS"
+
+[node name="TabDeliveries" type="Button" parent="PhonePanel/VBox/Tabs"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Entregas"
+
+[node name="TabCar" type="Button" parent="PhonePanel/VBox/Tabs"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Mi Auto"
+
+[node name="ClosePhone" type="Button" parent="PhonePanel/VBox/Tabs"]
+layout_mode = 2
+text = " X "
+
+[node name="Scroll" type="ScrollContainer" parent="PhonePanel/VBox"]
+custom_minimum_size = Vector2(460, 400)
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="PhoneTabContent" type="VBoxContainer" parent="PhonePanel/VBox/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 6
+
+[node name="CalibrationPanel" type="PanelContainer" parent="."]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -230.0
+offset_top = -210.0
+offset_right = 230.0
+offset_bottom = 210.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_amber")
+
+[node name="VBox" type="VBoxContainer" parent="CalibrationPanel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="CalTitle" type="Label" parent="CalibrationPanel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.984, 0.749, 0.141, 1)
+theme_override_font_sizes/font_size = 15
+text = "CALIBRACIÓN DE TALLER Y PINTURA"
+
+[node name="PsiValLabel" type="Label" parent="CalibrationPanel/VBox"]
+layout_mode = 2
+text = "Presión Turbo: 1.00 BAR"
+
+[node name="PsiSlider" type="HSlider" parent="CalibrationPanel/VBox"]
+layout_mode = 2
+min_value = 0.6
+max_value = 1.8
+step = 0.05
+value = 1.0
+
+[node name="HeightValLabel" type="Label" parent="CalibrationPanel/VBox"]
+layout_mode = 2
+text = "Altura Suspensión: 0 mm"
+
+[node name="HeightSlider" type="HSlider" parent="CalibrationPanel/VBox"]
+layout_mode = 2
+min_value = -35.0
+max_value = 15.0
+step = 5.0
+
+[node name="GearValLabel" type="Label" parent="CalibrationPanel/VBox"]
+layout_mode = 2
+text = "Relación Caja: 0.0"
+
+[node name="GearSlider" type="HSlider" parent="CalibrationPanel/VBox"]
+layout_mode = 2
+min_value = -1.0
+max_value = 1.0
+step = 0.1
+
+[node name="PaintLabel" type="Label" parent="CalibrationPanel/VBox"]
+layout_mode = 2
+text = "Pintura rápida ($60):"
+
+[node name="PaintGrid" type="HBoxContainer" parent="CalibrationPanel/VBox"]
+layout_mode = 2
+
+[node name="CloseCal" type="Button" parent="CalibrationPanel/VBox"]
+layout_mode = 2
+text = "Cerrar [ESC]"
+
+[node name="HighwayPromptPanel" type="PanelContainer" parent="."]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -210.0
+offset_top = -145.0
+offset_right = 210.0
+offset_bottom = 145.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_cyan")
+
+[node name="VBox" type="VBoxContainer" parent="HighwayPromptPanel"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="HwTitle" type="Label" parent="HighwayPromptPanel/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.133, 0.827, 0.933, 1)
+theme_override_font_sizes/font_size = 15
+text = "ACCESO A AUTOPISTA · VIAJE RÁPIDO"
+
+[node name="GatesList" type="VBoxContainer" parent="HighwayPromptPanel/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="CancelHighway" type="Button" parent="HighwayPromptPanel/VBox"]
+layout_mode = 2
+text = "Seguir manejando por mi cuenta"

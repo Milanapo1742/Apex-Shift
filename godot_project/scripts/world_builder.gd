@@ -1,5 +1,17 @@
 extends Node3D
 
+@export var custom_map_scene: PackedScene = null
+@export var custom_map_path: String = ""
+
+var custom_map_active: bool = false
+var custom_map_root: Node3D = null
+var custom_map_bounds: AABB = AABB()
+var custom_spawn_pos: Vector3 = Vector3.ZERO
+var custom_spawn_yaw: float = 0.0
+var custom_spawn_marker_found: bool = false
+var custom_spawn_resolved: bool = false
+var _map_bounds_init: bool = false
+
 var colliders: Array = [] # Array of {"minX": float, "maxX": float, "minZ": float, "maxZ": float}
 var shelf_slots: Array = []
 var asphalt_mat: StandardMaterial3D
@@ -29,15 +41,211 @@ func build_world(p_sun: DirectionalLight3D, p_env: WorldEnvironment) -> void:
 	if env_res and env_res.sky and env_res.sky.sky_material is ProceduralSkyMaterial:
 		sky_mat = env_res.sky.sky_material
 
-	_build_terrain_and_water()
-	_build_roads_and_highway()
-	_build_circuit()
-	_build_garage()
-	_build_shops()
-	_build_starter_area()
-	_build_city_and_props()
-	_build_traffic_and_rivals()
-	_build_beacons_and_rain()
+	custom_map_active = _try_load_custom_map()
+	GameState.custom_map_active = custom_map_active
+
+	if custom_map_active:
+		_build_beacons_and_rain()
+	else:
+		_build_terrain_and_water()
+		_build_roads_and_highway()
+		_build_circuit()
+		_build_garage()
+		_build_shops()
+		_build_starter_area()
+		_build_city_and_props()
+		_build_traffic_and_rivals()
+		_build_beacons_and_rain()
+
+func _try_load_custom_map() -> bool:
+	var packed: PackedScene = null
+	var chosen_path: String = ""
+
+	if custom_map_scene:
+		packed = custom_map_scene
+	elif custom_map_path != "" and ResourceLoader.exists(custom_map_path):
+		chosen_path = custom_map_path
+	elif ResourceLoader.exists("res://scenes/custom_map.tscn"):
+		chosen_path = "res://scenes/custom_map.tscn"
+	else:
+		chosen_path = _find_first_map_in_dir("res://assets/maps")
+
+	if packed == null and chosen_path != "":
+		var res := ResourceLoader.load(chosen_path)
+		if res is PackedScene:
+			packed = res as PackedScene
+
+	if packed == null:
+		return false
+
+	var inst := packed.instantiate()
+	if not inst is Node3D:
+		if inst:
+			inst.queue_free()
+		return false
+
+	custom_map_root = inst as Node3D
+	custom_map_root.name = "CustomMap"
+	add_child(custom_map_root)
+
+	_map_bounds_init = false
+	custom_map_bounds = AABB()
+	custom_spawn_marker_found = false
+	custom_spawn_resolved = false
+	_prepare_custom_map_tree(custom_map_root, false)
+
+	if not _map_bounds_init:
+		custom_map_bounds = AABB(Vector3(-250.0, -20.0, -250.0), Vector3(500.0, 100.0, 500.0))
+
+	if not custom_spawn_marker_found:
+		var c: Vector3 = custom_map_bounds.get_center()
+		custom_spawn_pos = Vector3(c.x, custom_map_bounds.end.y + 2.0, c.z)
+		custom_spawn_yaw = 0.0
+
+	return true
+
+func _find_first_map_in_dir(dir_path: String) -> String:
+	var dir := DirAccess.open(dir_path)
+	if not dir:
+		return ""
+	var candidates: Array[String] = []
+	dir.list_dir_begin()
+	var fname: String = dir.get_next()
+	while fname != "":
+		if not dir.current_is_dir() and not fname.begins_with(".") and not fname.ends_with(".import"):
+			var clean: String = fname.trim_suffix(".remap")
+			var low: String = clean.to_lower()
+			if low.ends_with(".tscn") or low.ends_with(".scn") or low.ends_with(".glb") or low.ends_with(".gltf"):
+				candidates.append(dir_path + "/" + clean)
+		fname = dir.get_next()
+	dir.list_dir_end()
+	candidates.sort()
+	# Prefer scene files over raw glb if both exist in assets/maps
+	for c in candidates:
+		var cl := c.to_lower()
+		if cl.ends_with(".tscn") or cl.ends_with(".scn"):
+			return c
+	return candidates[0] if candidates.size() > 0 else ""
+
+func _prepare_custom_map_tree(node: Node, has_collision_ancestor: bool) -> void:
+	var low_name := str(node.name).to_lower()
+	if node is Node3D and not custom_spawn_marker_found:
+		if low_name == "carspawn" or low_name == "playerspawn" or low_name == "spawn" or low_name == "start":
+			var n3 := node as Node3D
+			custom_spawn_pos = n3.global_position
+			custom_spawn_yaw = n3.global_rotation.y
+			custom_spawn_marker_found = true
+
+	var next_has_col: bool = has_collision_ancestor
+	if node is CollisionObject3D:
+		var co := node as CollisionObject3D
+		co.collision_layer |= 1
+		co.collision_mask |= 1
+		next_has_col = true
+
+	if node is MeshInstance3D:
+		var mi := node as MeshInstance3D
+		if mi.mesh and mi.mesh.get_surface_count() > 0:
+			_expand_bounds_for_mesh(mi)
+			if not next_has_col:
+				var already_has_static := false
+				for ch in mi.get_children():
+					if ch is CollisionObject3D:
+						var cco := ch as CollisionObject3D
+						cco.collision_layer |= 1
+						cco.collision_mask |= 1
+						already_has_static = true
+				if not already_has_static:
+					mi.create_trimesh_collision()
+					for ch in mi.get_children():
+						if ch is CollisionObject3D:
+							var nco := ch as CollisionObject3D
+							nco.collision_layer = 1
+							nco.collision_mask = 1
+
+	for child in node.get_children():
+		_prepare_custom_map_tree(child, next_has_col)
+
+func _expand_bounds_for_mesh(mi: MeshInstance3D) -> void:
+	var local_aabb: AABB = mi.mesh.get_aabb()
+	var xf: Transform3D = mi.global_transform
+	for i in range(8):
+		var corner: Vector3 = xf * local_aabb.get_endpoint(i)
+		if not _map_bounds_init:
+			custom_map_bounds = AABB(corner, Vector3.ZERO)
+			_map_bounds_init = true
+		else:
+			custom_map_bounds = custom_map_bounds.expand(corner)
+
+func resolve_custom_map_spawn(space_state: PhysicsDirectSpaceState3D) -> void:
+	if custom_spawn_resolved or not custom_map_active:
+		return
+	custom_spawn_resolved = true
+	if space_state == null:
+		return
+
+	var top_y: float = custom_map_bounds.end.y + 35.0
+	var bot_y: float = custom_map_bounds.position.y - 35.0
+
+	if custom_spawn_marker_found:
+		var q := PhysicsRayQueryParameters3D.create(
+			Vector3(custom_spawn_pos.x, custom_spawn_pos.y + 3.0, custom_spawn_pos.z),
+			Vector3(custom_spawn_pos.x, bot_y, custom_spawn_pos.z),
+			1
+		)
+		var hit: Dictionary = space_state.intersect_ray(q)
+		if not hit.is_empty():
+			custom_spawn_pos.y = float(hit["position"].y) + 0.08
+		return
+
+	var center: Vector3 = custom_map_bounds.get_center()
+	var half_x: float = maxf(6.0, custom_map_bounds.size.x * 0.30)
+	var half_z: float = maxf(6.0, custom_map_bounds.size.z * 0.30)
+
+	var candidates: Array[Vector2] = []
+	if custom_map_bounds.has_point(Vector3(0.0, center.y, 0.0)):
+		candidates.append(Vector2(0.0, 0.0))
+	for gx in range(-2, 3):
+		for gz in range(-2, 3):
+			candidates.append(Vector2(center.x + float(gx) * half_x * 0.5, center.z + float(gz) * half_z * 0.5))
+
+	var best_pos: Vector3 = Vector3(center.x, custom_map_bounds.position.y + 1.0, center.z)
+	var found_any: bool = false
+	var best_score: float = 1e12
+
+	for pt in candidates:
+		var q := PhysicsRayQueryParameters3D.create(
+			Vector3(pt.x, top_y, pt.y),
+			Vector3(pt.x, bot_y, pt.y),
+			1
+		)
+		var hit: Dictionary = space_state.intersect_ray(q)
+		if hit.is_empty():
+			continue
+		var n: Vector3 = hit["normal"]
+		if n.y < 0.78:
+			continue
+		var hp: Vector3 = hit["position"]
+		var dist_center: float = Vector2(hp.x - center.x, hp.z - center.z).length()
+		# Prefer lower street-level surfaces over tall building roofs, biased slightly near center
+		var score: float = hp.y * 4.0 + dist_center * 0.08
+		if not found_any or score < best_score:
+			found_any = true
+			best_score = score
+			best_pos = hp + Vector3(0.0, 0.08, 0.0)
+
+	if found_any:
+		custom_spawn_pos = best_pos
+
+func is_inside_custom_bounds(x: float, y: float, z: float) -> bool:
+	if not custom_map_active:
+		return true
+	var margin: float = 40.0
+	return (
+		x >= custom_map_bounds.position.x - margin and x <= custom_map_bounds.end.x + margin
+		and z >= custom_map_bounds.position.z - margin and z <= custom_map_bounds.end.z + margin
+		and y >= custom_map_bounds.position.y - 30.0
+	)
 
 func _make_mat(color: Color, roughness: float = 0.8, metallic: float = 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -94,6 +302,17 @@ func _build_terrain_and_water() -> void:
 	ground.mesh = pm
 	ground.material_override = _make_mat(Color("#2f3b2c"), 0.94, 0.02)
 	add_child(ground)
+
+	var ground_sb := StaticBody3D.new()
+	ground_sb.collision_layer = 1
+	ground_sb.collision_mask = 1
+	var ground_cs := CollisionShape3D.new()
+	var ground_box := BoxShape3D.new()
+	ground_box.size = Vector3(1400.0, 1.0, 1400.0)
+	ground_cs.shape = ground_box
+	ground_cs.position = Vector3(0.0, -0.5, 0.0)
+	ground_sb.add_child(ground_cs)
+	add_child(ground_sb)
 
 	var water := MeshInstance3D.new()
 	var wm := PlaneMesh.new()
@@ -901,13 +1120,17 @@ func update_atmosphere(w: Dictionary, cam_pos: Vector3, dt: float) -> void:
 			sun_light.light_color = Color("#fdba74") if elev < 0.25 else Color("#fffbeb")
 			sun_light.light_energy = maxf(0.35, 0.55 + sun_up * 1.25 - rain_int * 0.45)
 
-	asphalt_mat.roughness = 0.88 - wetness * 0.68
-	asphalt_mat.metallic = 0.06 + wetness * 0.34
+	if asphalt_mat:
+		asphalt_mat.roughness = 0.88 - wetness * 0.68
+		asphalt_mat.metallic = 0.06 + wetness * 0.34
 
 	var lamp_alpha: float = 1.8 if is_night else (0.9 if elev < 0.15 else 0.0)
-	street_lamp_mat.emission_energy_multiplier = lamp_alpha
-	window_glow_mat.emission_energy_multiplier = 0.85 if is_night else 0.0
-	garage_work_light.light_energy = 3.0 if is_night else 1.6
+	if street_lamp_mat:
+		street_lamp_mat.emission_energy_multiplier = lamp_alpha
+	if window_glow_mat:
+		window_glow_mat.emission_energy_multiplier = 0.85 if is_night else 0.0
+	if garage_work_light:
+		garage_work_light.light_energy = 3.0 if is_night else 1.6
 
 	_rain_mm.visible = rain_int > 0.05
 	if _rain_mm.visible:

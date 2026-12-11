@@ -31,7 +31,8 @@ class_name CarSpec
 @export_range(5500.0, 9000.0, 100.0) var redline_rpm: float = 6500.0
 @export_range(3000.0, 7500.0, 100.0) var peak_torque_rpm: float = 4200.0
 @export_range(2.8, 5.2, 0.05) var final_drive: float = 4.25
-@export_range(0.10, 0.40, 0.01) var shift_time_sec: float = 0.26
+@export_range(0.0, 0.40, 0.02) var shift_reaction_delay: float = 0.14
+@export_range(0.10, 0.85, 0.02) var shift_time_sec: float = 0.46
 @export var gear_ratios: PackedFloat32Array = PackedFloat32Array([3.45, 2.15, 1.48, 1.10, 0.86])
 
 @export_group("Conducción Estilo NFS MW")

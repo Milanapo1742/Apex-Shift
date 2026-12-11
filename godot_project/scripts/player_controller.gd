@@ -120,7 +120,20 @@ func step_foot(dt: float) -> void:
 
 	var pyaw: float = float(GameState.save["playerYaw"])
 	var px: float = float(GameState.save["playerX"])
+	var py: float = float(GameState.save.get("playerY", 0.0))
 	var pz: float = float(GameState.save["playerZ"])
+	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+
+	if space_state:
+		var qg := PhysicsRayQueryParameters3D.create(Vector3(px, py + 1.4, pz), Vector3(px, py - 3.5, pz), 1)
+		var hg: Dictionary = space_state.intersect_ray(qg)
+		if not hg.is_empty() and float(hg["normal"].y) >= 0.45:
+			py = lerpf(py, float(hg["position"].y), minf(1.0, dt * 18.0))
+		elif world_ref.custom_map_active:
+			py = maxf(world_ref.custom_map_bounds.position.y - 25.0, py - 9.8 * dt)
+		else:
+			py = lerpf(py, 0.0, minf(1.0, dt * 15.0))
+		GameState.save["playerY"] = py
 
 	if not GameState.has_any_modal():
 		var sin_y: float = sin(pyaw)
@@ -136,16 +149,36 @@ func step_foot(dt: float) -> void:
 		if vlen > 0.001:
 			dx = (dx / vlen) * speed * dt
 			dz = (dz / vlen) * speed * dt
-			var nx: float = clampf(px + dx, -260.0, 310.0)
-			var nz: float = clampf(pz + dz, -200.0, 200.0)
-			if not world_ref.collides_point(nx, pz, 0.45):
-				px = nx
-			if not world_ref.collides_point(px, nz, 0.45):
-				pz = nz
+			var nx: float = px + dx
+			var nz: float = pz + dz
+			if not world_ref.custom_map_active:
+				nx = clampf(nx, -260.0, 310.0)
+				nz = clampf(nz, -200.0, 200.0)
+				if not world_ref.collides_point(nx, pz, 0.45):
+					px = nx
+				if not world_ref.collides_point(px, nz, 0.45):
+					pz = nz
+			else:
+				if space_state:
+					var mdir := Vector3(dx, 0.0, dz).normalized()
+					var origin := Vector3(px, py + 0.95, pz)
+					var qw := PhysicsRayQueryParameters3D.create(origin, origin + mdir * 0.55, 1)
+					var hw: Dictionary = space_state.intersect_ray(qw)
+					if not hw.is_empty() and absf(float(hw["normal"].y)) < 0.55:
+						var hn := Vector2(float(hw["normal"].x), float(hw["normal"].z)).normalized()
+						var d2 := Vector2(dx, dz)
+						var into: float = d2.dot(hn)
+						if into < 0.0:
+							d2 -= hn * into
+						nx = px + d2.x
+						nz = pz + d2.y
+				if world_ref.is_inside_custom_bounds(nx, py, nz):
+					px = nx
+					pz = nz
 			GameState.save["playerX"] = px
 			GameState.save["playerZ"] = pz
 
-	camera.position = Vector3(px, 1.66, pz)
+	camera.position = Vector3(px, py + 1.66, pz)
 	camera.rotation = Vector3(player_pitch, pyaw, 0.0)
 	current_fov = lerpf(current_fov, 65.0, minf(1.0, dt * 8.0))
 	camera.fov = current_fov
@@ -198,14 +231,16 @@ func step_driving_camera(dt: float) -> void:
 	hand_prop.visible = false
 	var car: Dictionary = GameState.save["car"]
 	var cx: float = float(car["x"])
+	var cy: float = float(car.get("y", 0.0))
 	var cz: float = float(car["z"])
 	var cyaw: float = float(car["yaw"])
 	var fwd_x: float = sin(cyaw)
 	var fwd_z: float = cos(cyaw)
+	var slope_y: float = car_ref.slope_fwd_y
 
 	if GameState.camera_view == "hood":
-		var pos := Vector3(cx + fwd_x * 0.25, 1.28, cz + fwd_z * 0.25)
-		var tgt := Vector3(cx + fwd_x * 16.0, 1.05, cz + fwd_z * 16.0)
+		var pos := Vector3(cx + fwd_x * 0.25, cy + 1.28 + slope_y * 0.25, cz + fwd_z * 0.25)
+		var tgt := Vector3(cx + fwd_x * 16.0, cy + 1.05 + slope_y * 16.0, cz + fwd_z * 16.0)
 		camera.look_at_from_position(pos, tgt, Vector3.UP)
 	else:
 		var fwd_speed: float = car_ref.vel_x * fwd_x + car_ref.vel_z * fwd_z
@@ -220,8 +255,20 @@ func step_driving_camera(dt: float) -> void:
 		var nitro_pull: float = 0.85 if GameState.nitro_active else 0.0
 		var shift_kick: float = -0.32 if GameState.is_shifting else 0.0
 		var chase_dist: float = 5.8 + minf(1.9, GameState.speed_ms * 0.032) + nitro_pull + shift_kick
-		var chase_height: float = 2.26 - (0.14 if GameState.nitro_active else 0.0)
-		var desired := Vector3(cx - cam_fwd_x * chase_dist, chase_height, cz - cam_fwd_z * chase_dist)
+		var slope_cam_off: float = clampf(slope_y * chase_dist * 0.65, -2.0, 2.2)
+		var chase_height: float = 2.26 - (0.14 if GameState.nitro_active else 0.0) - slope_cam_off
+		var desired := Vector3(cx - cam_fwd_x * chase_dist, cy + chase_height, cz - cam_fwd_z * chase_dist)
+
+		var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+		if space_state and world_ref.custom_map_active:
+			var pivot := Vector3(cx, cy + 1.35, cz)
+			var qcam := PhysicsRayQueryParameters3D.create(pivot, desired, 1)
+			var hcam: Dictionary = space_state.intersect_ray(qcam)
+			if not hcam.is_empty():
+				var hp: Vector3 = hcam["position"]
+				var dir_to_cam: Vector3 = (desired - pivot).normalized()
+				desired = hp - dir_to_cam * 0.45
+
 		camera.position = camera.position.lerp(desired, 1.0 - exp(-10.5 * dt))
 
 		# Subtle high-speed / nitro camera rumble
@@ -229,7 +276,7 @@ func step_driving_camera(dt: float) -> void:
 		if speed_rumble > 0.001:
 			camera.position += Vector3(randf_range(-1.0, 1.0) * speed_rumble, randf_range(-0.6, 0.6) * speed_rumble, 0.0)
 
-		var tgt := Vector3(cx + fwd_x * 4.8, 1.05, cz + fwd_z * 4.8)
+		var tgt := Vector3(cx + fwd_x * 4.8, cy + 1.05 + slope_y * 3.8, cz + fwd_z * 4.8)
 		camera.look_at(tgt, Vector3.UP)
 
 	var target_fov: float = 63.0 + minf(18.0, (float(GameState.speed_kmh) / 185.0) * 18.0) + (6.5 if GameState.nitro_active else 0.0) - (1.8 if GameState.is_shifting else 0.0)
@@ -593,12 +640,14 @@ func _exit_car() -> void:
 	var car: Dictionary = GameState.save["car"]
 	var cyaw: float = float(car["yaw"])
 	GameState.save["playerX"] = float(car["x"]) + cos(cyaw) * 1.65
+	GameState.save["playerY"] = float(car.get("y", 0.0))
 	GameState.save["playerZ"] = float(car["z"]) - sin(cyaw) * 1.65
 	GameState.save["playerYaw"] = cyaw
 	GameState.mode = "foot"
 	GameState.speed_ms = 0.0
 	GameState.speed_kmh = 0
 	car_ref.vel_x = 0.0
+	car_ref.vel_y = 0.0
 	car_ref.vel_z = 0.0
 	car_ref.reset_gearbox()
 	sound_ref.update_tire_screech(false, 0.0)
@@ -713,9 +762,32 @@ func _try_start_race(def: Dictionary) -> void:
 func _recover_car() -> void:
 	GameState.speed_ms = 0.0
 	car_ref.vel_x = 0.0
+	car_ref.vel_y = 0.0
 	car_ref.vel_z = 0.0
-	GameState.save["car"]["x"] = float(GameState.save["car"]["x"]) + 2.0
-	GameState.save["car"]["z"] = float(GameState.save["car"]["z"]) + 2.0
+	car_ref.is_grounded = true
+	car_ref.ground_normal = Vector3.UP
+	var car: Dictionary = GameState.save["car"]
+	var rx: float = float(car["x"]) + 2.0
+	var ry: float = float(car.get("y", 0.0))
+	var rz: float = float(car["z"]) + 2.0
+	var space_state: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	if space_state and world_ref.custom_map_active:
+		var q := PhysicsRayQueryParameters3D.create(Vector3(rx, ry + 20.0, rz), Vector3(rx, ry - 45.0, rz), 1)
+		var h: Dictionary = space_state.intersect_ray(q)
+		if not h.is_empty() and float(h["normal"].y) >= 0.55:
+			car["x"] = rx
+			car["y"] = float(h["position"].y) + 0.1
+			car["z"] = rz
+		else:
+			var sp: Vector3 = world_ref.custom_spawn_pos
+			car["x"] = sp.x
+			car["y"] = sp.y
+			car["z"] = sp.z
+			car["yaw"] = world_ref.custom_spawn_yaw
+	else:
+		car["x"] = rx
+		car["y"] = 0.0
+		car["z"] = rz
 	GameState.show_toast("Auto reposicionado.")
 
 func _build_prompt_for_target(obj: Area3D) -> Dictionary:
