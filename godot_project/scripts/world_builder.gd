@@ -69,10 +69,15 @@ func _try_load_custom_map() -> bool:
 		chosen_path = custom_map_path
 	elif ResourceLoader.exists("res://scenes/custom_map.tscn"):
 		chosen_path = "res://scenes/custom_map.tscn"
-	elif ResourceLoader.exists("res://custom_map.tscn"):
-		chosen_path = "res://custom_map.tscn"
 	else:
-		chosen_path = _find_first_map_in_dir("res://assets/maps")
+		chosen_path = _find_scene_map_in_dir("res://scenes", ["main.tscn", "hud.tscn"])
+		if chosen_path == "":
+			if ResourceLoader.exists("res://custom_map.tscn"):
+				chosen_path = "res://custom_map.tscn"
+			else:
+				chosen_path = _find_scene_map_in_dir("res://", [])
+		if chosen_path == "":
+			chosen_path = _find_first_map_in_dir("res://assets/maps")
 
 	if packed == null and chosen_path != "":
 		var res := ResourceLoader.load(chosen_path)
@@ -81,6 +86,8 @@ func _try_load_custom_map() -> bool:
 
 	if packed == null:
 		return false
+
+	print("[ApexShift] Mapa custom cargado: ", chosen_path if chosen_path != "" else "<PackedScene>")
 
 	var inst := packed.instantiate()
 	if not inst is Node3D:
@@ -132,14 +139,35 @@ func _find_first_map_in_dir(dir_path: String) -> String:
 			return c
 	return candidates[0] if candidates.size() > 0 else ""
 
+func _find_scene_map_in_dir(dir_path: String, exclude_names: Array) -> String:
+	var dir := DirAccess.open(dir_path)
+	if not dir:
+		return ""
+	var candidates: Array[String] = []
+	dir.list_dir_begin()
+	var fname: String = dir.get_next()
+	while fname != "":
+		if not dir.current_is_dir() and not fname.begins_with(".") and not fname.ends_with(".import"):
+			var clean: String = fname.trim_suffix(".remap")
+			var low: String = clean.to_lower()
+			if (low.ends_with(".tscn") or low.ends_with(".scn")) and not exclude_names.has(low):
+				var prefix: String = dir_path if dir_path.ends_with("/") else (dir_path + "/")
+				candidates.append(prefix + clean)
+		fname = dir.get_next()
+	dir.list_dir_end()
+	candidates.sort()
+	return candidates[0] if candidates.size() > 0 else ""
+
 func _get_spawn_marker_priority(node: Node) -> int:
 	if not (node is Node3D):
 		return 0
 	var clean := str(node.name).to_lower().replace("_", "").replace("-", "").replace(" ", "")
 	if clean == "carspawn" or clean == "playerspawn" or clean == "spawncar" or clean.begins_with("carspawn") or clean.begins_with("playerspawn"):
-		return 4 if node is Marker3D else 3
+		return 5 if node is Marker3D else 4
 	if clean == "spawnpoint" or clean == "spawn" or clean == "start":
-		return 2 if node is Marker3D else 1
+		return 3 if node is Marker3D else 1
+	if node is Marker3D and (clean == "marker3d" or clean.begins_with("marker3d")):
+		return 2
 	return 0
 
 func _extract_marker_yaw(n3: Node3D) -> float:
@@ -292,6 +320,18 @@ func resolve_custom_map_spawn(space_state: PhysicsDirectSpaceState3D) -> void:
 		var hit_far: Dictionary = space_state.intersect_ray(q_far)
 		if not hit_far.is_empty() and float(hit_far["normal"].y) >= 0.45:
 			custom_spawn_pos.y = float(hit_far["position"].y) + 0.08
+			print("[ApexShift] CarSpawn resuelto en suelo: ", custom_spawn_pos)
+			return
+
+		var q_top := PhysicsRayQueryParameters3D.create(
+			Vector3(custom_spawn_pos.x, top_y, custom_spawn_pos.z),
+			Vector3(custom_spawn_pos.x, bot_y, custom_spawn_pos.z),
+			1
+		)
+		var hit_top: Dictionary = space_state.intersect_ray(q_top)
+		if not hit_top.is_empty() and float(hit_top["normal"].y) >= 0.45:
+			custom_spawn_pos.y = float(hit_top["position"].y) + 0.08
+		print("[ApexShift] CarSpawn activo en: ", custom_spawn_pos, " yaw=", custom_spawn_yaw)
 		return
 
 	var center: Vector3 = custom_map_bounds.get_center()
@@ -332,6 +372,7 @@ func resolve_custom_map_spawn(space_state: PhysicsDirectSpaceState3D) -> void:
 
 	if found_any:
 		custom_spawn_pos = best_pos
+	print("[ApexShift] No se encontró CarSpawn en el mapa; usando spawn automático en: ", custom_spawn_pos)
 
 func is_inside_custom_bounds(x: float, y: float, z: float) -> bool:
 	if not custom_map_active:

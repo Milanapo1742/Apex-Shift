@@ -213,10 +213,11 @@ func _process(delta: float) -> void:
 	if m != "driving":
 		sound_fx.update_tire_screech(false, 0.0)
 
-	_save_accum += dt
-	if _save_accum >= 4.0:
-		_save_accum = 0.0
-		GameState.save_game()
+	if m in ["foot", "driving"]:
+		_save_accum += dt
+		if _save_accum >= 4.0:
+			_save_accum = 0.0
+			GameState.save_game()
 
 func _step_highway_cinematic(dt: float) -> void:
 	var hw: Dictionary = GameState.highway_active
