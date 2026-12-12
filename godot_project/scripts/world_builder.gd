@@ -11,6 +11,7 @@ var custom_spawn_pos: Vector3 = Vector3.ZERO
 var custom_spawn_yaw: float = 0.0
 var custom_spawn_marker_found: bool = false
 var custom_spawn_resolved: bool = false
+var _spawn_marker_priority: int = 0
 var _map_bounds_init: bool = false
 
 var colliders: Array = [] # Array of {"minX": float, "maxX": float, "minZ": float, "maxZ": float}
@@ -68,6 +69,8 @@ func _try_load_custom_map() -> bool:
 		chosen_path = custom_map_path
 	elif ResourceLoader.exists("res://scenes/custom_map.tscn"):
 		chosen_path = "res://scenes/custom_map.tscn"
+	elif ResourceLoader.exists("res://custom_map.tscn"):
+		chosen_path = "res://custom_map.tscn"
 	else:
 		chosen_path = _find_first_map_in_dir("res://assets/maps")
 
@@ -93,6 +96,7 @@ func _try_load_custom_map() -> bool:
 	custom_map_bounds = AABB()
 	custom_spawn_marker_found = false
 	custom_spawn_resolved = false
+	_spawn_marker_priority = 0
 	_prepare_custom_map_tree(custom_map_root, false)
 
 	if not _map_bounds_init:
@@ -128,14 +132,50 @@ func _find_first_map_in_dir(dir_path: String) -> String:
 			return c
 	return candidates[0] if candidates.size() > 0 else ""
 
+func _get_spawn_marker_priority(node: Node) -> int:
+	if not (node is Node3D):
+		return 0
+	var clean := str(node.name).to_lower().replace("_", "").replace("-", "").replace(" ", "")
+	if clean == "carspawn" or clean == "playerspawn" or clean == "spawncar" or clean.begins_with("carspawn") or clean.begins_with("playerspawn"):
+		return 4 if node is Marker3D else 3
+	if clean == "spawnpoint" or clean == "spawn" or clean == "start":
+		return 2 if node is Marker3D else 1
+	return 0
+
+func _extract_marker_yaw(n3: Node3D) -> float:
+	var fwd: Vector3 = n3.global_transform.basis.z
+	fwd.y = 0.0
+	if fwd.length_squared() > 0.0001:
+		fwd = fwd.normalized()
+		return atan2(fwd.x, fwd.z)
+	return n3.global_rotation.y
+
+func find_spawn_marker_in_scene(root: Node) -> void:
+	if root == null:
+		return
+	if root != custom_map_root:
+		var prio: int = _get_spawn_marker_priority(root)
+		if prio > _spawn_marker_priority:
+			var n3 := root as Node3D
+			custom_spawn_pos = n3.global_position
+			custom_spawn_yaw = _extract_marker_yaw(n3)
+			custom_spawn_marker_found = true
+			custom_spawn_resolved = false
+			_spawn_marker_priority = prio
+	for child in root.get_children():
+		if child == custom_map_root:
+			continue
+		find_spawn_marker_in_scene(child)
+
 func _prepare_custom_map_tree(node: Node, has_collision_ancestor: bool) -> void:
 	var low_name := str(node.name).to_lower()
-	if node is Node3D and not custom_spawn_marker_found:
-		if low_name == "carspawn" or low_name == "playerspawn" or low_name == "spawn" or low_name == "start":
-			var n3 := node as Node3D
-			custom_spawn_pos = n3.global_position
-			custom_spawn_yaw = n3.global_rotation.y
-			custom_spawn_marker_found = true
+	var prio: int = _get_spawn_marker_priority(node)
+	if prio > _spawn_marker_priority:
+		var n3 := node as Node3D
+		custom_spawn_pos = n3.global_position
+		custom_spawn_yaw = _extract_marker_yaw(n3)
+		custom_spawn_marker_found = true
+		_spawn_marker_priority = prio
 
 	var next_has_col: bool = has_collision_ancestor
 	if node is CollisionObject3D:
@@ -233,14 +273,25 @@ func resolve_custom_map_spawn(space_state: PhysicsDirectSpaceState3D) -> void:
 	var bot_y: float = custom_map_bounds.position.y - 35.0
 
 	if custom_spawn_marker_found:
-		var q := PhysicsRayQueryParameters3D.create(
-			Vector3(custom_spawn_pos.x, custom_spawn_pos.y + 3.0, custom_spawn_pos.z),
+		# First probe close to the marker height so bridges/roofs above don't hijack CarSpawn
+		var q_near := PhysicsRayQueryParameters3D.create(
+			Vector3(custom_spawn_pos.x, custom_spawn_pos.y + 0.9, custom_spawn_pos.z),
+			Vector3(custom_spawn_pos.x, custom_spawn_pos.y - 6.0, custom_spawn_pos.z),
+			1
+		)
+		var hit_near: Dictionary = space_state.intersect_ray(q_near)
+		if not hit_near.is_empty() and float(hit_near["normal"].y) >= 0.45:
+			custom_spawn_pos.y = float(hit_near["position"].y) + 0.08
+			return
+
+		var q_far := PhysicsRayQueryParameters3D.create(
+			Vector3(custom_spawn_pos.x, custom_spawn_pos.y + 3.5, custom_spawn_pos.z),
 			Vector3(custom_spawn_pos.x, bot_y, custom_spawn_pos.z),
 			1
 		)
-		var hit: Dictionary = space_state.intersect_ray(q)
-		if not hit.is_empty():
-			custom_spawn_pos.y = float(hit["position"].y) + 0.08
+		var hit_far: Dictionary = space_state.intersect_ray(q_far)
+		if not hit_far.is_empty() and float(hit_far["normal"].y) >= 0.45:
+			custom_spawn_pos.y = float(hit_far["position"].y) + 0.08
 		return
 
 	var center: Vector3 = custom_map_bounds.get_center()

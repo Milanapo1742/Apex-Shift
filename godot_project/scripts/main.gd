@@ -48,6 +48,8 @@ func _ready() -> void:
 	world_builder = WorldBuilderScript.new()
 	add_child(world_builder)
 	world_builder.build_world(sun_light, world_env)
+	if world_builder.custom_map_active:
+		world_builder.find_spawn_marker_in_scene(self)
 
 	# Player Car
 	player_car = PlayerCarScript.new()
@@ -105,7 +107,23 @@ func _snap_entities_to_custom_map() -> void:
 	var force_spawn: bool = GameState.pending_custom_respawn
 	GameState.pending_custom_respawn = false
 
-	var needs_relocate: bool = force_spawn or (not world_builder.is_inside_custom_bounds(cx, cy, cz))
+	var marker_changed := false
+	if world_builder.custom_spawn_marker_found:
+		var prev_raw: Variant = GameState.save.get("lastCustomSpawn", null)
+		if prev_raw is Dictionary:
+			var prev: Dictionary = prev_raw
+			var prev_v := Vector3(float(prev.get("x", 0.0)), float(prev.get("y", 0.0)), float(prev.get("z", 0.0)))
+			if prev_v.distance_to(sp) > 0.35:
+				marker_changed = true
+		else:
+			marker_changed = true
+
+	var needs_relocate: bool = (
+		force_spawn
+		or marker_changed
+		or (GameState.mode == "title" and world_builder.custom_spawn_marker_found)
+		or (not world_builder.is_inside_custom_bounds(cx, cy, cz))
+	)
 	if not needs_relocate and space_state:
 		var q := PhysicsRayQueryParameters3D.create(Vector3(cx, cy + 4.0, cz), Vector3(cx, cy - 8.0, cz), 1)
 		var h: Dictionary = space_state.intersect_ray(q)
@@ -119,11 +137,15 @@ func _snap_entities_to_custom_map() -> void:
 		car["y"] = sp.y
 		car["z"] = sp.z
 		car["yaw"] = syaw
+		if world_builder.custom_spawn_marker_found:
+			GameState.save["lastCustomSpawn"] = {"x": sp.x, "y": sp.y, "z": sp.z}
 		player_car.vel_x = 0.0
 		player_car.vel_y = 0.0
 		player_car.vel_z = 0.0
+		player_car.slope_fwd_y = 0.0
 		player_car.is_grounded = true
 		player_car.ground_normal = Vector3.UP
+		player_car.reset_gearbox()
 		GameState.save["playerX"] = sp.x + cos(syaw) * 1.95
 		GameState.save["playerY"] = sp.y
 		GameState.save["playerZ"] = sp.z - sin(syaw) * 1.95

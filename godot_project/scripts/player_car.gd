@@ -748,9 +748,9 @@ func _eval_torque_curve(rpm_val: float, peak_rpm: float, redline: float) -> floa
 	if rpm_val <= peak_rpm:
 		var t: float = clampf((rpm_val - 950.0) / maxf(800.0, peak_rpm - 950.0), 0.0, 1.0)
 		var smooth_t: float = t * t * (3.0 - 2.0 * t)
-		return lerpf(0.56, 1.0, smooth_t)
+		return lerpf(0.74, 1.0, smooth_t)
 	var over: float = clampf((rpm_val - peak_rpm) / maxf(800.0, redline - peak_rpm), 0.0, 1.0)
-	return lerpf(1.0, 0.84, over * over)
+	return lerpf(1.0, 0.86, over * over)
 
 func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void:
 	var car: Dictionary = GameState.save["car"]
@@ -999,9 +999,13 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 			GameState.is_shifting = false
 			current_rpm = lerpf(current_rpm, target_rpm, minf(1.0, dt * 14.0))
 
-			# Auto-manual upshift: wait reaction delay near redline before clutching in
+			# Auto-manual upshift: wait reaction delay near redline before clutching in (hold gears longer on uphill climbs)
+			var is_climbing: bool = is_grounded and slope_fwd_y > 0.04
 			var upshift_rpm: float = lerpf(eff_redline * 0.72, eff_redline - 220.0, throttle)
-			if shift_cooldown <= 0.0 and current_gear < ratios.size() and throttle > 0.1 and not handbrake and current_rpm >= upshift_rpm:
+			if is_climbing:
+				upshift_rpm = maxf(upshift_rpm, eff_redline - 120.0)
+			var steep_hold: bool = is_climbing and slope_fwd_y > 0.14 and current_rpm < (eff_redline - 180.0)
+			if shift_cooldown <= 0.0 and current_gear < ratios.size() and throttle > 0.1 and not handbrake and not steep_hold and current_rpm >= upshift_rpm:
 				var react_time: float = spec.shift_reaction_delay * (0.80 if int(perf["hp"]) > int(spec.base_hp) + 45 else 1.0)
 				if react_time > 0.02:
 					shift_reaction_timer = react_time
@@ -1015,15 +1019,15 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 						shift_pop_timer = 0.14
 					sound_ref.play_shift(has_turbo, true)
 
-			# Auto-manual downshift when dropping below powerband (e.g. climbing hills!)
+			# Auto-manual downshift when dropping below powerband (kicks down sooner on climbs!)
 			elif shift_cooldown <= 0.0 and current_gear > 1:
-				var down_thresh: float = 3100.0 if throttle > 0.5 else 2100.0
+				var down_thresh: float = 4050.0 if (is_climbing and throttle > 0.4) else (3200.0 if throttle > 0.5 else 2100.0)
 				var prev_ratio: float = float(ratios[current_gear - 2])
 				var projected_rpm: float = wheel_rpm * prev_ratio * eff_final
-				if current_rpm < down_thresh and projected_rpm < eff_redline * 0.88:
+				if current_rpm < down_thresh and projected_rpm < eff_redline * 0.92:
 					current_gear -= 1
-					shift_timer = 0.22
-					shift_cooldown = 0.40
+					shift_timer = 0.13 if is_climbing else 0.20
+					shift_cooldown = 0.35
 					GameState.shift_flash = 0.70
 					sound_ref.play_shift(false, false)
 
@@ -1043,39 +1047,46 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 
 	var accel: float = 0.0
 	if is_grounded:
+		var climbing_now: bool = slope_fwd_y > 0.03
 		if throttle > 0.0:
 			if fwd_speed < -0.35:
 				accel += 20.0 * float(perf["brakePower"]) * (0.85 + 0.15 * mass_ratio)
-			elif not GameState.is_shifting and current_gear >= 1:
+			elif current_gear >= 1:
 				var g_ratio_now: float = float(ratios[clampi(current_gear - 1, 0, ratios.size() - 1)])
 				var torque_curve: float = _eval_torque_curve(current_rpm, spec.peak_torque_rpm, eff_redline)
 				var spool_mult: float = 1.0 + GameState.turbo_boost_bar * 0.16
 				var dt_eff: float = 0.88 if dt_mode == 1 else (0.90 if dt_mode == 0 else 0.85)
-				var wheel_force_n: float = (float(perf["torque"]) * torque_curve * spool_mult * g_ratio_now * eff_final * dt_eff) / wheel_r
+				var arcade_drive: float = 1.34
+				var wheel_force_n: float = (float(perf["torque"]) * torque_curve * spool_mult * g_ratio_now * eff_final * dt_eff * arcade_drive) / wheel_r
 				var nitro_mult: float = 1.58 if GameState.nitro_active else 1.0
 				var exit_mult: float = 1.20 if drift_exit_boost > 0.0 else 1.0
-				var clutch_bite: float = 1.0 - (shift_reengage_timer / 0.14) * 0.55 if shift_reengage_timer > 0.0 else 1.0
-				var react_taper: float = 0.55 if shift_reaction_timer > 0.0 else 1.0
+				var shift_drive: float = (0.45 if climbing_now else 0.0) if GameState.is_shifting else 1.0
+				var clutch_bite: float = 1.0 - (shift_reengage_timer / 0.14) * 0.35 if shift_reengage_timer > 0.0 else 1.0
+				var react_taper: float = 0.75 if shift_reaction_timer > 0.0 else 1.0
 				var speed_headroom: float = clampf(1.0 - pow(maxf(0.0, fwd_speed) / maxf(10.0, max_speed_ms * 1.05), 4.0), 0.0, 1.0)
-				accel = (wheel_force_n / mass_kg) * traction_mult * nitro_mult * exit_mult * clutch_bite * react_taper * speed_headroom
+				accel = (wheel_force_n / mass_kg) * traction_mult * nitro_mult * exit_mult * shift_drive * clutch_bite * react_taper * speed_headroom
 		if brake > 0.0:
 			if fwd_speed > 0.35:
 				accel -= 21.0 * float(perf["brakePower"]) * (0.85 + 0.15 * mass_ratio)
 			elif throttle == 0.0:
 				accel -= 6.5 * (0.9 + 0.1 * mass_ratio)
 
-		# Uphill / downhill slope gravity along car tangent
-		var slope_grav: float = -9.81 * slope_fwd_y * 1.15
+		# Uphill / downhill slope gravity along car tangent (balanced so hills tax speed without stalling climbs)
+		var grav_scale: float = 0.52 if (slope_fwd_y > 0.0 and throttle > 0.1) else 0.76
+		var slope_grav: float = -9.81 * slope_fwd_y * grav_scale
 		if absf(fwd_speed) < 0.7 and (brake > 0.0 or handbrake or (throttle == 0.0 and absf(slope_fwd_y) < 0.16)):
 			slope_grav = 0.0
 		accel += slope_grav
+		if climbing_now and throttle > 0.1 and fwd_speed >= -0.35:
+			# Prevent rolling backwards when launching or flooring it on steep ramps
+			accel = maxf(accel, 2.2 * throttle)
 
 	prev_accel = lerpf(prev_accel, accel, minf(1.0, dt * 10.0))
 
 	# Realistic Quadratic Aerodynamic Drag + Rolling Resistance
 	var est_vmax_top: float = maxf(20.0, float(perf["topSpeedKmh"]) / 3.6)
 	var top_ratio: float = float(ratios[ratios.size() - 1])
-	var est_top_force: float = (float(perf["torque"]) * 0.88 * top_ratio * eff_final * 0.87) / wheel_r
+	var est_top_force: float = (float(perf["torque"]) * 0.88 * top_ratio * eff_final * 0.87 * 1.34) / wheel_r
 	var aero_k: float = maxf(0.00042, ((est_top_force / mass_kg) - 0.16) / (est_vmax_top * est_vmax_top))
 	var drag: float = aero_k * fwd_speed * absf(fwd_speed) + ((signf(fwd_speed) * 0.22 if is_grounded else 0.05) if absf(fwd_speed) > 0.05 else 0.0)
 
@@ -1185,7 +1196,7 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 				{"dir": (fwd_vec * 0.72 + right_vec * 0.69).normalized(), "dist": 1.65},
 				{"dir": (fwd_vec * 0.72 - right_vec * 0.69).normalized(), "dist": 1.65}
 			]
-			var test_pos := Vector3(nx, cur_y + 0.84, nz)
+			var test_pos := Vector3(nx, cur_y + 0.88 + maxf(0.0, slope_fwd_y) * 0.35, nz)
 			for pd in probe_dirs:
 				var dvec: Vector3 = pd["dir"]
 				var dlen: float = float(pd["dist"])
@@ -1193,7 +1204,7 @@ func step_driving_physics(dt: float, world_ref: Node3D, sound_ref: Node) -> void
 				var hb: Dictionary = space_state.intersect_ray(qb)
 				if not hb.is_empty():
 					var hn: Vector3 = hb["normal"]
-					if absf(hn.y) < 0.52:
+					if absf(hn.y) < 0.42:
 						var hit_p: Vector3 = hb["position"]
 						var cur_dist: float = Vector2(hit_p.x - test_pos.x, hit_p.z - test_pos.z).length()
 						var pen: float = dlen - cur_dist
